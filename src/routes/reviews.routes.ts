@@ -6,6 +6,39 @@ import { sanitizeMultiline, sanitizeString, sanitizeEmail } from "../lib/sanitiz
 
 export const reviewsRouter = Router();
 
+function decodeOrderReviewCode(code: string): number | null {
+  if (!code || typeof code !== "string") return null;
+  try {
+    const raw = Buffer.from(code.trim(), "base64url");
+    if (raw.length !== 22) return null;
+
+    const iv = raw.subarray(0, 8);
+    const encBuf = raw.subarray(8, 12);
+    const tag = raw.subarray(12, 22);
+
+    const secret = process.env.REVIEW_TOKEN_SECRET || "babybloom-order-review-secret-2026";
+    const key = crypto.createHash("sha256").update(secret).digest();
+    const expectedTag = crypto
+      .createHmac("sha256", key)
+      .update(Buffer.concat([iv, encBuf]))
+      .digest()
+      .subarray(0, 10);
+
+    if (!crypto.timingSafeEqual(tag, expectedTag)) return null;
+
+    const mask = crypto.createHmac("sha256", key).update(iv).digest();
+    const idBuf = Buffer.alloc(4);
+    for (let i = 0; i < 4; i++) {
+      idBuf[i] = encBuf[i] ^ mask[i];
+    }
+
+    const orderId = idBuf.readUInt32BE(0);
+    return orderId > 0 ? orderId : null;
+  } catch {
+    return null;
+  }
+}
+
 function verifyOrderReviewToken(orderId: number, token: string): boolean {
   if (!token || !Number.isFinite(orderId) || orderId <= 0) return false;
   const secret = process.env.REVIEW_TOKEN_SECRET || "babybloom-order-review-secret-2026";
@@ -36,13 +69,20 @@ function parseCustomerMeta(rawCustomerName: string | null | undefined) {
   return { name: rawCustomerName, email: "" };
 }
 
-// GET /api/reviews/order?orderId=24&token=...
+// GET /api/reviews/order?code=... (or ?orderId=24&token=...)
 reviewsRouter.get("/order", async (req: Request, res: Response) => {
   try {
-    const orderId = parseInt(String(req.query.orderId || ""), 10);
+    const code = String(req.query.code || "");
+    let orderId = parseInt(String(req.query.orderId || ""), 10);
     const token = String(req.query.token || "");
 
-    if (isNaN(orderId) || !verifyOrderReviewToken(orderId, token)) {
+    if (code) {
+      const decoded = decodeOrderReviewCode(code);
+      if (!decoded) {
+        return res.status(403).json({ error: "Invalid or expired order review link." });
+      }
+      orderId = decoded;
+    } else if (isNaN(orderId) || !verifyOrderReviewToken(orderId, token)) {
       return res.status(403).json({ error: "Invalid or expired order review link." });
     }
 
@@ -187,11 +227,18 @@ reviewsRouter.post("/", async (req: Request, res: Response) => {
     const email = sanitizeEmail(req.body?.email, 100);
 
     let userId = req.body?.userId ? parseInt(String(req.body.userId), 10) : NaN;
-    const orderId = req.body?.orderId ? parseInt(String(req.body.orderId), 10) : NaN;
+    const reviewCode = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+    let orderId = req.body?.orderId ? parseInt(String(req.body.orderId), 10) : NaN;
     const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
 
-    if (!isNaN(orderId) && token) {
-      if (!verifyOrderReviewToken(orderId, token)) {
+    if (reviewCode || (!isNaN(orderId) && token)) {
+      if (reviewCode) {
+        const decoded = decodeOrderReviewCode(reviewCode);
+        if (!decoded) {
+          return res.status(403).json({ error: "Invalid or expired review link." });
+        }
+        orderId = decoded;
+      } else if (!verifyOrderReviewToken(orderId, token)) {
         return res.status(403).json({ error: "Invalid or expired review link." });
       }
       const order = await prisma.order.findUnique({

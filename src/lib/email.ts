@@ -299,12 +299,22 @@ export async function sendOrderApprovedEmailToCustomer(payload: SendOrderApprove
   )}`;
 
   const reviewSecret = process.env.REVIEW_TOKEN_SECRET || "babybloom-order-review-secret-2026";
-  const reviewToken = crypto
-    .createHmac("sha256", reviewSecret)
-    .update(`babybloom-review-order-${orderId}`)
-    .digest("hex")
-    .slice(0, 32);
-  const reviewUrl = `${baseUrl.replace(/\/+$/, "")}/review-order?orderId=${orderId}&token=${reviewToken}`;
+  const reviewKey = crypto.createHash("sha256").update(reviewSecret).digest();
+  const reviewIv = crypto.randomBytes(8);
+  const reviewMask = crypto.createHmac("sha256", reviewKey).update(reviewIv).digest();
+  const reviewIdBuf = Buffer.alloc(4);
+  reviewIdBuf.writeUInt32BE(orderId >>> 0, 0);
+  const reviewEncBuf = Buffer.alloc(4);
+  for (let i = 0; i < 4; i++) {
+    reviewEncBuf[i] = reviewIdBuf[i] ^ reviewMask[i];
+  }
+  const reviewTag = crypto
+    .createHmac("sha256", reviewKey)
+    .update(Buffer.concat([reviewIv, reviewEncBuf]))
+    .digest()
+    .subarray(0, 10);
+  const reviewCode = Buffer.concat([reviewIv, reviewEncBuf, reviewTag]).toString("base64url");
+  const reviewUrl = `${baseUrl.replace(/\/+$/, "")}/review-order/${reviewCode}`;
 
   const rendered = await renderEmailTemplate("CUSTOMER_APPROVED", {
     storeName,
