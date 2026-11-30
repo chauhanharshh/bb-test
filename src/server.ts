@@ -4,6 +4,7 @@ import cookieParser from "cookie-parser";
 import { config } from "./config.js";
 import { apiRouter } from "./routes/index.js";
 import prisma from "./lib/prisma.js";
+import { backfillERData } from "./lib/migrate-er-data.js";
 
 const app = express();
 
@@ -84,6 +85,11 @@ const server = app.listen(config.port, () => {
   console.log(`🌐 Base URL: http://localhost:${config.port}`);
   console.log(`🔒 Allowed Origins: ${config.allowedOrigins.join(", ")}`);
   console.log(`===============================================`);
+
+  // Safely backfill any unmigrated legacy records into ER tables on startup
+  backfillERData().catch((err) => {
+    console.warn("Background ER backfill warning:", err?.message || err);
+  });
 });
 
 // Graceful shutdown

@@ -36,6 +36,14 @@ productsRouter.get("/", async (req: Request, res: Response) => {
 
     const products = await prisma.product.findMany({
       where,
+      include: {
+        variants: {
+          include: {
+            images: { orderBy: { sortOrder: "asc" } },
+          },
+        },
+        categoryRel: true,
+      },
       orderBy: { createdAt: "desc" },
     });
 
@@ -58,6 +66,20 @@ productsRouter.get("/:id", async (req: Request, res: Response) => {
 
     const product = await prisma.product.findUnique({
       where: { id },
+      include: {
+        variants: {
+          include: {
+            images: { orderBy: { sortOrder: "asc" } },
+          },
+        },
+        categoryRel: true,
+        reviews: {
+          include: {
+            user: { select: { id: true, name: true } },
+          },
+          orderBy: { createdAt: "desc" },
+        },
+      },
     });
 
     if (!product) {
@@ -90,6 +112,103 @@ async function ensureProductColumns() {
   }
 }
 
+async function resolveCategoryId(categoryName?: string): Promise<number | null> {
+  if (!categoryName) return null;
+  const cat = await prisma.category.findFirst({
+    where: { name: { equals: categoryName.trim(), mode: "insensitive" } },
+    select: { id: true },
+  });
+  return cat ? cat.id : null;
+}
+
+async function resolvePrimaryAdminId(): Promise<number | null> {
+  const admin = await prisma.admin.findFirst({ select: { id: true } });
+  return admin ? admin.id : null;
+}
+
+/**
+ * Syncs ER ProductVariant and ProductImage tables for a product
+ * without breaking existing flat product fields.
+ */
+async function syncProductVariantsAndImages(product: {
+  id: number;
+  price: number;
+  stock: number;
+  sizes: string[];
+  ageGroups: string[];
+  ageGroup: string;
+  images: string[];
+  imageUrl: string | null;
+}) {
+  const rawSizes =
+    product.sizes && product.sizes.length > 0
+      ? product.sizes
+      : product.ageGroups && product.ageGroups.length > 0
+      ? product.ageGroups
+      : [product.ageGroup || "Standard"];
+
+  const uniqueSizes = Array.from(
+    new Set(rawSizes.map((s) => String(s).trim()).filter(Boolean))
+  );
+  if (uniqueSizes.length === 0) uniqueSizes.push("Standard");
+
+  const existingVariants = await prisma.productVariant.findMany({
+    where: { productId: product.id },
+    include: { images: true },
+  });
+
+  const existingBySize = new Map(existingVariants.map((v) => [v.size.toLowerCase(), v]));
+  let primaryVariantId: number | null = existingVariants[0]?.id ?? null;
+
+  for (const sz of uniqueSizes) {
+    const existing = existingBySize.get(sz.toLowerCase());
+    if (existing) {
+      await prisma.productVariant.update({
+        where: { id: existing.id },
+        data: { price: product.price, stock: product.stock },
+      });
+      if (!primaryVariantId) primaryVariantId = existing.id;
+    } else {
+      const skuSlug = sz.replace(/[^a-zA-Z0-9]+/g, "").toUpperCase().slice(0, 10) || "STD";
+      const created = await prisma.productVariant.create({
+        data: {
+          productId: product.id,
+          sku: `BB-${product.id}-${skuSlug}`,
+          size: sz,
+          price: product.price,
+          stock: product.stock,
+        },
+      });
+      if (!primaryVariantId) primaryVariantId = created.id;
+    }
+  }
+
+  // Sync ProductImage records on primary variant
+  if (primaryVariantId) {
+    const imgList =
+      product.images && product.images.length > 0
+        ? product.images
+        : product.imageUrl
+        ? [product.imageUrl]
+        : [];
+    const uniqueImgs = Array.from(new Set(imgList.filter(Boolean)));
+
+    if (uniqueImgs.length > 0) {
+      await prisma.productImage.deleteMany({
+        where: { variantId: primaryVariantId },
+      });
+      await prisma.productImage.createMany({
+        data: uniqueImgs.map((url, idx) => ({
+          variantId: primaryVariantId!,
+          imageUrl: url,
+          isPrimary: idx === 0,
+          sortOrder: idx,
+        })),
+      });
+    }
+  }
+}
+
 // POST /api/products (Admin only)
 productsRouter.post("/", requireAdminAuth, async (req: Request, res: Response) => {
   try {
@@ -100,10 +219,20 @@ productsRouter.post("/", requireAdminAuth, async (req: Request, res: Response) =
       return res.status(400).json({ error: "Valid product name is required" });
     }
 
+    const [categoryId, adminId] = await Promise.all([
+      resolveCategoryId(sanitized.category),
+      resolvePrimaryAdminId(),
+    ]);
+
     const product = await prisma.product.create({
       data: {
         name: sanitized.name,
         description: sanitized.description,
+        basePrice: sanitized.price,
+        gstRate: sanitized.price <= 1000 ? 5 : 12,
+        isActive: true,
+        categoryId,
+        adminId,
         price: sanitized.price,
         stock: sanitized.stock,
         category: sanitized.category,
@@ -117,7 +246,14 @@ productsRouter.post("/", requireAdminAuth, async (req: Request, res: Response) =
       } as any,
     });
 
-    return res.status(201).json(product);
+    await syncProductVariantsAndImages(product);
+
+    const enriched = await prisma.product.findUnique({
+      where: { id: product.id },
+      include: { variants: { include: { images: { orderBy: { sortOrder: "asc" } } } } },
+    });
+
+    return res.status(201).json(enriched || product);
   } catch (error) {
     console.error("Error creating product:", error);
     return res.status(500).json({ error: "Failed to create product" });
@@ -141,13 +277,20 @@ productsRouter.put("/:id", requireAdminAuth, async (req: Request, res: Response)
     const updateData: any = {};
     if (req.body.name !== undefined) updateData.name = sanitized.name;
     if (req.body.description !== undefined) updateData.description = sanitized.description;
-    if (req.body.price !== undefined) updateData.price = sanitized.price;
+    if (req.body.price !== undefined) {
+      updateData.price = sanitized.price;
+      updateData.basePrice = sanitized.price;
+      updateData.gstRate = sanitized.price <= 1000 ? 5 : 12;
+    }
     if (req.body.stock !== undefined) updateData.stock = sanitized.stock;
     if (req.body.style !== undefined) updateData.style = sanitized.style;
     if (req.body.sizes !== undefined) updateData.sizes = sanitized.sizes;
+    if (req.body.isActive !== undefined) updateData.isActive = Boolean(req.body.isActive);
     if (req.body.categories !== undefined || req.body.category !== undefined) {
       updateData.categories = sanitized.categories;
       updateData.category = sanitized.category;
+      const catId = await resolveCategoryId(sanitized.category);
+      if (catId) updateData.categoryId = catId;
     }
     if (req.body.ageGroups !== undefined || req.body.ageGroup !== undefined) {
       updateData.ageGroups = sanitized.ageGroups;
@@ -163,7 +306,14 @@ productsRouter.put("/:id", requireAdminAuth, async (req: Request, res: Response)
       data: updateData,
     });
 
-    return res.json(product);
+    await syncProductVariantsAndImages(product);
+
+    const enriched = await prisma.product.findUnique({
+      where: { id: product.id },
+      include: { variants: { include: { images: { orderBy: { sortOrder: "asc" } } } } },
+    });
+
+    return res.json(enriched || product);
   } catch (error) {
     console.error("Error updating product:", error);
     return res.status(500).json({ error: "Failed to update product" });

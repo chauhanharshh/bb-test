@@ -10,6 +10,7 @@
     "postinstall": "prisma generate",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
+    "backfill:er": "tsx prisma/backfill-er.ts",
     "seed:new": "node scripts/seed-extracted-data.js"
   },
   "dependencies": {

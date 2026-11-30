@@ -228,11 +228,13 @@ export async function createOrGetInvoiceForOrder(orderId: number): Promise<Invoi
       .join(", ");
 
     const customer = parseCustomerInfo(order.customerName);
+    const primaryAdmin = await prisma.admin.findFirst({ select: { id: true } }).catch(() => null);
 
     const created = await prisma.invoice.create({
       data: {
         invoiceNumber,
         orderId: order.id,
+        adminId: primaryAdmin?.id ?? null,
         customerName: customer.name,
         customerEmail: customer.email,
         customerPhone: customer.phone,

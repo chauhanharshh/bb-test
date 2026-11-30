@@ -43,6 +43,15 @@ offersRouter.post("/", requireAdminAuth, async (req: Request, res: Response) => 
       },
     });
 
+    if (offer.couponCode) {
+      const code = offer.couponCode.trim().toUpperCase();
+      await prisma.coupon.upsert({
+        where: { code },
+        update: { discountValue: offer.discountPercent, isActive: offer.isActive },
+        create: { code, discountType: "PERCENTAGE", discountValue: offer.discountPercent, isActive: offer.isActive },
+      }).catch(() => {});
+    }
+
     return res.status(201).json(offer);
   } catch (error) {
     console.error("Error creating offer:", error);
@@ -73,6 +82,15 @@ offersRouter.put("/:id", requireAdminAuth, async (req: Request, res: Response) =
       where: { id },
       data,
     });
+
+    if (offer.couponCode) {
+      const code = offer.couponCode.trim().toUpperCase();
+      await prisma.coupon.upsert({
+        where: { code },
+        update: { discountValue: offer.discountPercent, isActive: offer.isActive },
+        create: { code, discountType: "PERCENTAGE", discountValue: offer.discountPercent, isActive: offer.isActive },
+      }).catch(() => {});
+    }
 
     return res.json(offer);
   } catch (error) {

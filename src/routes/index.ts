@@ -12,6 +12,9 @@ import { profileRouter } from "./profile.routes.js";
 import { ageRangesRouter } from "./ageRanges.routes.js";
 import { labelSizesRouter } from "./labelSizes.routes.js";
 import { keepAliveRouter } from "./keepAlive.routes.js";
+import { couponsRouter } from "./coupons.routes.js";
+import { reviewsRouter } from "./reviews.routes.js";
+import { wishlistRouter } from "./wishlist.routes.js";
 
 export const apiRouter = Router();
 
@@ -28,4 +31,7 @@ apiRouter.use("/profile", profileRouter);
 apiRouter.use("/age-ranges", ageRangesRouter);
 apiRouter.use("/label-sizes", labelSizesRouter);
 apiRouter.use("/keep-alive", keepAliveRouter);
+apiRouter.use("/coupons", couponsRouter);
+apiRouter.use("/reviews", reviewsRouter);
+apiRouter.use("/wishlist", wishlistRouter);
 

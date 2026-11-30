@@ -204,7 +204,7 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
 
     const subtotal = sanitizedCart.reduce((sum, item) => sum + item.price * item.quantity, 0);
 
-    // Validate Coupon if applied
+    // Validate Coupon if applied (checks Offer table and ER Coupon table)
     let validatedCouponCode: string | null = null;
     let validatedCouponPercent = 0;
     let couponDiscount = 0;
@@ -214,16 +214,35 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
       const matchedOffer = activeOffers.find(
         (o) => o.couponCode && o.couponCode.trim().toUpperCase() === cleanCoupon
       );
+
       if (matchedOffer && matchedOffer.discountPercent > 0) {
         validatedCouponCode = matchedOffer.couponCode || cleanCoupon;
         validatedCouponPercent = matchedOffer.discountPercent;
-      } else if (cleanCoupon === "BABYBLOOM10") {
-        validatedCouponCode = "BABYBLOOM10";
-        validatedCouponPercent = 10;
-      }
-
-      if (validatedCouponPercent > 0) {
         couponDiscount = Math.round((subtotal * validatedCouponPercent) / 100);
+      } else {
+        const dbCoupon = await prisma.coupon.findFirst({
+          where: { code: cleanCoupon, isActive: true },
+        });
+        const now = new Date();
+        const isWithinDates =
+          dbCoupon &&
+          (!dbCoupon.startDate || dbCoupon.startDate <= now) &&
+          (!dbCoupon.endDate || dbCoupon.endDate >= now);
+
+        if (dbCoupon && isWithinDates && dbCoupon.discountValue > 0) {
+          validatedCouponCode = dbCoupon.code;
+          if (dbCoupon.discountType === "FLAT") {
+            couponDiscount = Math.min(subtotal, Math.round(dbCoupon.discountValue));
+            validatedCouponPercent = subtotal > 0 ? Math.round((couponDiscount / subtotal) * 100) : 0;
+          } else {
+            validatedCouponPercent = dbCoupon.discountValue;
+            couponDiscount = Math.round((subtotal * validatedCouponPercent) / 100);
+          }
+        } else if (cleanCoupon === "BABYBLOOM10") {
+          validatedCouponCode = "BABYBLOOM10";
+          validatedCouponPercent = 10;
+          couponDiscount = Math.round((subtotal * 10) / 100);
+        }
       }
     }
 
@@ -248,19 +267,92 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
       couponDiscount,
     });
 
-    // Database transaction: create order and decrement product stock
+    // Resolve or create ER User & Address for customer
+    let orderUserId: number | null = null;
+    if (safeCustomerEmail || safePhone) {
+      try {
+        const customerRole = await prisma.role.upsert({
+          where: { roleName: "CUSTOMER" },
+          update: {},
+          create: { roleName: "CUSTOMER" },
+        });
+        const lookupEmail =
+          safeCustomerEmail ||
+          `guest_${safePhone.replace(/[^0-9]/g, "")}@babybloom.local`;
+
+        let user = await prisma.user.findUnique({ where: { email: lookupEmail } });
+        if (!user) {
+          user = await prisma.user.create({
+            data: {
+              name: safeCustomerName,
+              email: lookupEmail,
+              password: "GUEST_ACCOUNT_NO_PASSWORD",
+              phone: safePhone || null,
+              roleId: customerRole.id,
+            },
+          });
+        }
+        orderUserId = user.id;
+
+        if (safeAddress) {
+          const existingAddr = await prisma.address.findFirst({
+            where: { userId: user.id, address: safeAddress },
+          });
+          if (!existingAddr) {
+            await prisma.address.create({
+              data: {
+                userId: user.id,
+                fullName: safeCustomerName,
+                address: safeAddress,
+                city: "",
+                state: "",
+                pincode: "",
+                type: "HOME",
+              },
+            });
+          }
+        }
+      } catch (userErr) {
+        console.warn("Could not link ER User/Address for order:", userErr);
+      }
+    }
+
+    // Resolve ProductVariants for OrderItems
+    const variantsForProducts = await prisma.productVariant.findMany({
+      where: { productId: { in: productIdsInCart } },
+    });
+
+    const itemsWithVariants = sanitizedCart.map((item) => {
+      const matchingVariants = variantsForProducts.filter((v) => v.productId === item.productId);
+      const exactVariant = matchingVariants.find(
+        (v) => v.size.trim().toLowerCase() === item.ageGroup.trim().toLowerCase()
+      );
+      const variantId = exactVariant?.id ?? matchingVariants[0]?.id ?? null;
+      return {
+        ...item,
+        variantId,
+        subtotal: Number((item.price * item.quantity).toFixed(2)),
+      };
+    });
+
+    // Database transaction: create order and decrement product/variant stock
     const order = await prisma.$transaction(async (tx) => {
-      const newOrder = await tx.order.create({
+      const created = await tx.order.create({
         data: {
           customerName: customerInfoJson,
           total,
+          totalAmount: total,
+          orderDate: new Date(),
+          userId: orderUserId,
           status: "pending",
           items: {
-            create: sanitizedCart.map((item) => ({
+            create: itemsWithVariants.map((item) => ({
               productId: item.productId,
+              variantId: item.variantId,
               name: item.name,
               price: item.price,
               quantity: item.quantity,
+              subtotal: item.subtotal,
               ageGroup: item.ageGroup,
             })),
           },
@@ -270,7 +362,14 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
         },
       });
 
-      for (const item of sanitizedCart) {
+      const orderNo = `BB-ORD-${String(created.id).padStart(4, "0")}`;
+      const updatedOrder = await tx.order.update({
+        where: { id: created.id },
+        data: { orderNo },
+        include: { items: true },
+      });
+
+      for (const item of itemsWithVariants) {
         if (!Number.isNaN(item.productId) && validProductIds.has(item.productId)) {
           await tx.product.update({
             where: { id: item.productId },
@@ -281,9 +380,19 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
             },
           }).catch(() => {});
         }
+        if (item.variantId) {
+          await tx.productVariant.update({
+            where: { id: item.variantId },
+            data: {
+              stock: {
+                decrement: item.quantity,
+              },
+            },
+          }).catch(() => {});
+        }
       }
 
-      return newOrder;
+      return updatedOrder;
     });
 
     // Auto-generate invoice in background
