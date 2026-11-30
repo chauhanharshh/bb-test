@@ -170,29 +170,37 @@ export async function sendOrderNotificationEmail(order: OrderEmailData) {
   try {
     const orderNumber = order.orderNo || `#${order.orderId}`;
     const itemsHtml = order.items
-      .map(
-        (item) => `
+      .map((item) => {
+        const fullImg = resolveFullImageUrl(item.imageUrl, config.frontendUrl);
+        return `
         <tr>
-          <td style="padding: 10px 8px; border-bottom: 1px solid #eee; font-weight: 600;">
+          <td style="padding: 10px 8px; border-bottom: 1px solid #eee; width: 64px; vertical-align: middle;">
+            ${
+              fullImg
+                ? `<img src="${fullImg}" alt="${item.name}" width="52" height="52" style="width: 52px; height: 52px; object-fit: cover; border-radius: 8px; border: 1px solid #e5e7eb; display: block;" />`
+                : `<div style="width: 52px; height: 52px; border-radius: 8px; background-color: #ffeef3; border: 1px solid #fbcfe8; font-size: 20px; text-align: center; line-height: 52px;">👗</div>`
+            }
+          </td>
+          <td style="padding: 10px 8px; border-bottom: 1px solid #eee; font-weight: 600; vertical-align: middle;">
             ${item.name} ${item.ageGroup ? `<span style="font-size: 12px; color: #6b7280; font-weight: normal;">(${item.ageGroup})</span>` : ""}
           </td>
-          <td style="padding: 10px 8px; border-bottom: 1px solid #eee; text-align: center;">${item.quantity}</td>
-          <td style="padding: 10px 8px; border-bottom: 1px solid #eee; text-align: right;">₹${item.price}</td>
-          <td style="padding: 10px 8px; border-bottom: 1px solid #eee; text-align: right; font-weight: bold; color: #ff2b75;">₹${item.price * item.quantity}</td>
+          <td style="padding: 10px 8px; border-bottom: 1px solid #eee; text-align: center; vertical-align: middle;">${item.quantity}</td>
+          <td style="padding: 10px 8px; border-bottom: 1px solid #eee; text-align: right; vertical-align: middle;">₹${item.price}</td>
+          <td style="padding: 10px 8px; border-bottom: 1px solid #eee; text-align: right; font-weight: bold; color: #ff2b75; vertical-align: middle;">₹${item.price * item.quantity}</td>
         </tr>
-      `
-      )
+      `;
+      })
       .join("");
 
     const couponSectionHtml =
       order.couponDiscount && order.couponDiscount > 0
         ? `
           <tr>
-            <td colspan="3" style="padding: 8px 8px; text-align: right; font-size: 13px; color: #6b7280;">Subtotal:</td>
+            <td colspan="4" style="padding: 8px 8px; text-align: right; font-size: 13px; color: #6b7280;">Subtotal:</td>
             <td style="padding: 8px 8px; text-align: right; font-weight: 600; font-size: 14px;">₹${order.subtotal || order.total + order.couponDiscount}</td>
           </tr>
           <tr>
-            <td colspan="3" style="padding: 8px 8px; text-align: right; font-size: 13px; color: #ff2b75; font-weight: 600;">Coupon (${order.couponCode || "DISCOUNT"}):</td>
+            <td colspan="4" style="padding: 8px 8px; text-align: right; font-size: 13px; color: #ff2b75; font-weight: 600;">Coupon (${order.couponCode || "DISCOUNT"}):</td>
             <td style="padding: 8px 8px; text-align: right; font-weight: bold; font-size: 14px; color: #ff2b75;">-₹${order.couponDiscount}</td>
           </tr>
         `

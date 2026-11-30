@@ -36,6 +36,7 @@ export const DEFAULT_EMAIL_TEMPLATES: DefaultEmailTemplateDef[] = [
         <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
           <thead>
             <tr style="background-color: #ffeef3;">
+              <th style="padding: 10px 8px; text-align: left; font-size: 13px; width: 64px;">Photo</th>
               <th style="padding: 10px 8px; text-align: left; font-size: 13px;">Item</th>
               <th style="padding: 10px 8px; text-align: center; font-size: 13px;">Qty</th>
               <th style="padding: 10px 8px; text-align: right; font-size: 13px;">Price</th>
@@ -48,7 +49,7 @@ export const DEFAULT_EMAIL_TEMPLATES: DefaultEmailTemplateDef[] = [
           <tfoot>
             {{couponSectionHtml}}
             <tr>
-              <td colspan="3" style="padding: 14px 8px; text-align: right; font-weight: bold; font-size: 15px; border-top: 1px solid #e5e7eb;">Grand Total:</td>
+              <td colspan="4" style="padding: 14px 8px; text-align: right; font-weight: bold; font-size: 15px; border-top: 1px solid #e5e7eb;">Grand Total:</td>
               <td style="padding: 14px 8px; text-align: right; font-weight: 800; font-size: 18px; color: #ff2b75; border-top: 1px solid #e5e7eb;">₹{{total}}</td>
             </tr>
           </tfoot>
@@ -82,7 +83,7 @@ export const DEFAULT_EMAIL_TEMPLATES: DefaultEmailTemplateDef[] = [
               Order Confirmed &amp; Approved
             </span>
             <h1 style="margin: 12px 0 6px; font-size: 22px; font-weight: 800; color: #ffffff;">
-              Aapka Order {{orderNumber}} Confirm Ho Gaya Hai! 🎉
+              Your Order {{orderNumber}} Has Been Confirmed! 🎉
             </h1>
             <p style="margin: 0; color: #e5e7eb; font-size: 13px;">
               Hi <strong>{{customerName}}</strong>, your order ({{orderNumber}}) has been verified and approved by {{storeName}}.
@@ -262,7 +263,11 @@ export async function ensureDefaultEmailTemplates(): Promise<number> {
     try {
       await prisma.emailTemplate.upsert({
         where: { name: tpl.name },
-        update: {},
+        update: {
+          subject: tpl.subject,
+          templateHtml: tpl.templateHtml.trim(),
+          templateText: tpl.templateText.trim(),
+        },
         create: {
           name: tpl.name,
           subject: tpl.subject,

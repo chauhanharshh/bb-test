@@ -170,12 +170,16 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
     const [dbProductsForPricing, activeOffers] = await Promise.all([
       prisma.product.findMany({
         where: { id: { in: productIdsInCart } },
-        select: { id: true, name: true, price: true, category: true, categories: true, stock: true },
+        include: {
+          variants: {
+            include: { images: { orderBy: { sortOrder: "asc" } } },
+          },
+        },
       }),
       getActiveOffers(),
     ]);
 
-    const dbProductMap = new Map<number, { id: number; name: string; price: number; category: string; categories: string[]; stock: number }>();
+    const dbProductMap = new Map<number, (typeof dbProductsForPricing)[number]>();
     for (const p of dbProductsForPricing) {
       dbProductMap.set(p.id, p);
     }
@@ -451,13 +455,25 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
       subtotal,
       couponCode: validatedCouponCode || undefined,
       couponDiscount: couponDiscount > 0 ? couponDiscount : undefined,
-      items: sanitizedCart.map((it) => ({
-        name: it.name,
-        price: it.price,
-        quantity: it.quantity,
-        ageGroup: it.ageGroup,
-        imageUrl: (it as any).imageUrl || null,
-      })),
+      items: sanitizedCart.map((it) => {
+        const dbProd = dbProductMap.get(it.productId);
+        const variantImg =
+          dbProd?.variants?.[0]?.images?.find((img) => img.isPrimary)?.imageUrl ||
+          dbProd?.variants?.[0]?.images?.[0]?.imageUrl;
+        const resolvedImg =
+          variantImg ||
+          dbProd?.imageUrl ||
+          (dbProd?.images && dbProd.images.length > 0 ? dbProd.images[0] : null) ||
+          (it as any).imageUrl ||
+          null;
+        return {
+          name: it.name,
+          price: it.price,
+          quantity: it.quantity,
+          ageGroup: it.ageGroup,
+          imageUrl: resolvedImg,
+        };
+      }),
     }).catch((err) => console.warn("Email sending error:", err));
 
     return res.status(201).json({
