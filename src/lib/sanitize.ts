@@ -130,6 +130,18 @@ export function sanitizeProductInput(body: any) {
   const name = sanitizeString(body.name, 150);
   const description = sanitizeMultiline(body.description, 3000) || null;
   const price = sanitizeNumber(body.price, { min: 1, max: 1000000, fallback: 999 });
+  const gstRate =
+    body.gstRate !== undefined && body.gstRate !== null && body.gstRate !== ""
+      ? sanitizeNumber(body.gstRate, { min: 0, max: 100, fallback: 5 })
+      : price <= 1000
+      ? 5
+      : 12;
+  const isGstInclusive =
+    body.isGstInclusive !== undefined ? Boolean(body.isGstInclusive) : true;
+  const basePrice =
+    body.basePrice !== undefined && body.basePrice !== null && body.basePrice !== ""
+      ? sanitizeNumber(body.basePrice, { min: 0, max: 1000000, fallback: price })
+      : Number((price / (1 + gstRate / 100)).toFixed(2));
   const stock = sanitizeNumber(body.stock, { min: 0, max: 100000, fallback: 0, integer: true });
   const style = sanitizeString(body.style, 50) || "Regular";
 
@@ -165,6 +177,9 @@ export function sanitizeProductInput(body: any) {
     name,
     description,
     price,
+    basePrice,
+    gstRate,
+    isGstInclusive,
     stock,
     category,
     categories,

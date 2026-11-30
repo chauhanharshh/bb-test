@@ -10,10 +10,13 @@ reviewsRouter.get("/", async (req: Request, res: Response) => {
   try {
     const productId = req.query.productId ? parseInt(String(req.query.productId), 10) : undefined;
     const reviews = await prisma.review.findMany({
-      where: productId && !isNaN(productId) ? { productId } : undefined,
+      where: {
+        status: true,
+        ...(productId && !isNaN(productId) ? { productId } : {}),
+      },
       include: {
         user: { select: { id: true, name: true } },
-        product: { select: { id: true, name: true } },
+        product: { select: { id: true, name: true, imageUrl: true, images: true } },
       },
       orderBy: { createdAt: "desc" },
     });
@@ -33,6 +36,7 @@ reviewsRouter.post("/", async (req: Request, res: Response) => {
     }
 
     const rating = Math.min(5, Math.max(1, Math.round(Number(req.body?.rating) || 5)));
+    const title = sanitizeString(req.body?.title, 120) || null;
     const comment = sanitizeMultiline(req.body?.comment, 1000) || null;
     const name = sanitizeString(req.body?.name, 80) || "Verified Customer";
     const email = sanitizeEmail(req.body?.email, 100);
@@ -63,10 +67,13 @@ reviewsRouter.post("/", async (req: Request, res: Response) => {
         userId,
         productId,
         rating,
+        title,
         comment,
+        status: true,
       },
       include: {
         user: { select: { id: true, name: true } },
+        product: { select: { id: true, name: true, imageUrl: true, images: true } },
       },
     });
 

@@ -156,6 +156,7 @@ model Product {
   // Extended ER Diagram fields:
   basePrice         Float?
   gstRate           Float              @default(5)
+  isGstInclusive    Boolean            @default(true)
   isActive          Boolean            @default(true)
   isFeatured        Boolean            @default(false)
   isNew             Boolean            @default(false)

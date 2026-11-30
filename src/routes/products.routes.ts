@@ -141,6 +141,9 @@ async function ensureProductColumns() {
     await prisma.$executeRawUnsafe(`
       ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "images" TEXT[] DEFAULT ARRAY[]::TEXT[];
       ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "sizes" TEXT[] DEFAULT ARRAY[]::TEXT[];
+      ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "basePrice" DOUBLE PRECISION;
+      ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "gstRate" DOUBLE PRECISION NOT NULL DEFAULT 5;
+      ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "isGstInclusive" BOOLEAN NOT NULL DEFAULT true;
     `);
     productColumnsEnsured = true;
   } catch (err) {
@@ -264,8 +267,9 @@ productsRouter.post("/", requireAdminAuth, async (req: Request, res: Response) =
       data: {
         name: sanitized.name,
         description: sanitized.description,
-        basePrice: sanitized.price,
-        gstRate: sanitized.price <= 1000 ? 5 : 12,
+        basePrice: sanitized.basePrice,
+        gstRate: sanitized.gstRate,
+        isGstInclusive: sanitized.isGstInclusive,
         isActive: true,
         categoryId,
         adminId,
@@ -315,9 +319,12 @@ productsRouter.put("/:id", requireAdminAuth, async (req: Request, res: Response)
     if (req.body.description !== undefined) updateData.description = sanitized.description;
     if (req.body.price !== undefined) {
       updateData.price = sanitized.price;
-      updateData.basePrice = sanitized.price;
-      updateData.gstRate = sanitized.price <= 1000 ? 5 : 12;
+      updateData.basePrice = sanitized.basePrice;
+      updateData.gstRate = sanitized.gstRate;
     }
+    if (req.body.basePrice !== undefined) updateData.basePrice = sanitized.basePrice;
+    if (req.body.gstRate !== undefined) updateData.gstRate = sanitized.gstRate;
+    if (req.body.isGstInclusive !== undefined) updateData.isGstInclusive = sanitized.isGstInclusive;
     if (req.body.stock !== undefined) updateData.stock = sanitized.stock;
     if (req.body.style !== undefined) updateData.style = sanitized.style;
     if (req.body.sizes !== undefined) updateData.sizes = sanitized.sizes;
