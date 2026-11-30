@@ -1,6 +1,11 @@
 import { Router, Request, Response } from "express";
 import prisma from "../lib/prisma.js";
-import { sendOrderNotificationEmail, sendOrderApprovedEmailToCustomer, resolveFullImageUrl } from "../lib/email.js";
+import {
+  sendOrderNotificationEmail,
+  sendOrderApprovedEmailToCustomer,
+  sendOrderRejectedEmailToCustomer,
+  resolveFullImageUrl,
+} from "../lib/email.js";
 import { requireAdminAuth } from "../lib/auth.js";
 import { getActiveOffers, calculateProductOffer } from "../lib/offers.js";
 import { createOrGetInvoiceForOrder } from "../lib/invoices.js";
@@ -497,9 +502,8 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
       },
     });
 
-    if (trimmedStatus === "approved") {
+    if (trimmedStatus === "approved" || trimmedStatus === "rejected") {
       try {
-        const generatedInvoice = await createOrGetInvoiceForOrder(order.id);
         const parsedCustomer = parseCustomerInfo(order.customerName);
 
         if (parsedCustomer.email && parsedCustomer.email.includes("@")) {
@@ -514,7 +518,7 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
             }
           }
 
-          const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://babybloom.in";
+          const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://www.babyybloom.com";
 
           const emailItems = order.items.map((i: any) => {
             const rawImg =
@@ -531,22 +535,43 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
             };
           });
 
-          sendOrderApprovedEmailToCustomer({
-            orderId: order.id,
-            invoiceNumber: generatedInvoice?.invoiceNumber,
-            invoice: generatedInvoice,
-            customerName: parsedCustomer.name,
-            customerEmail: parsedCustomer.email,
-            phone: parsedCustomer.phone,
-            address: parsedCustomer.address,
-            paymentMethod: parsedCustomer.paymentMethod,
-            total: order.total,
-            items: emailItems,
-            baseUrl,
-          }).catch((err) => console.error("[Backend Approval Email Error]:", err));
+          if (trimmedStatus === "approved") {
+            const generatedInvoice = await createOrGetInvoiceForOrder(order.id);
+            sendOrderApprovedEmailToCustomer({
+              orderId: order.id,
+              invoiceNumber: generatedInvoice?.invoiceNumber,
+              invoice: generatedInvoice,
+              customerName: parsedCustomer.name,
+              customerEmail: parsedCustomer.email,
+              phone: parsedCustomer.phone,
+              address: parsedCustomer.address,
+              paymentMethod: parsedCustomer.paymentMethod,
+              total: order.total,
+              subtotal: parsedCustomer.subtotal,
+              couponCode: parsedCustomer.couponCode,
+              couponDiscount: parsedCustomer.couponDiscount,
+              items: emailItems,
+              baseUrl,
+            }).catch((err) => console.error("[Backend Approval Email Error]:", err));
+          } else {
+            sendOrderRejectedEmailToCustomer({
+              orderId: order.id,
+              customerName: parsedCustomer.name,
+              customerEmail: parsedCustomer.email,
+              phone: parsedCustomer.phone,
+              address: parsedCustomer.address,
+              paymentMethod: parsedCustomer.paymentMethod,
+              total: order.total,
+              subtotal: parsedCustomer.subtotal,
+              couponCode: parsedCustomer.couponCode,
+              couponDiscount: parsedCustomer.couponDiscount,
+              items: emailItems,
+              baseUrl,
+            }).catch((err) => console.error("[Backend Rejection Email Error]:", err));
+          }
         }
       } catch (err) {
-        console.error("[Backend Approval Invoice/Email Error]:", err);
+        console.error("[Backend Status Email Error]:", err);
       }
     }
 
