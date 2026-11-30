@@ -26,6 +26,37 @@ export async function getActiveOffers(): Promise<Offer[]> {
   }
 }
 
+function matchesCategory(
+  targetCategory: string | null | undefined,
+  category: string | undefined,
+  categories?: string[]
+): boolean {
+  if (!targetCategory) return false;
+  const target = targetCategory.toLowerCase().trim();
+  const all = [
+    ...(category ? [category.toLowerCase().trim()] : []),
+    ...(Array.isArray(categories) ? categories.map((c) => c.toLowerCase().trim()) : []),
+  ];
+  if (all.length === 0) return false;
+
+  return all.some((c) => {
+    if (c === target) return true;
+    if (c.includes(target) || target.includes(c)) return true;
+    const isNewbornTarget =
+      target.includes("newborn") || target.includes("baby") || target.includes("infant");
+    const isNewbornProd =
+      c.includes("newborn") || c.includes("baby") || c.includes("infant");
+    if (isNewbornTarget && isNewbornProd) return true;
+    const isGirlsTarget = target.includes("girl");
+    const isGirlsProd = c.includes("girl");
+    if (isGirlsTarget && isGirlsProd) return true;
+    const isBoysTarget = target.includes("boy");
+    const isBoysProd = c.includes("boy");
+    if (isBoysTarget && isBoysProd) return true;
+    return false;
+  });
+}
+
 export function calculateProductOffer(
   productId: number,
   category: string,
@@ -48,16 +79,15 @@ export function calculateProductOffer(
 
     if (offer.scope === "SITEWIDE") {
       applies = true;
-    } else if (offer.scope === "PRODUCTS" && offer.productIds.includes(productId)) {
+    } else if (
+      offer.scope === "PRODUCTS" &&
+      Array.isArray(offer.productIds) &&
+      offer.productIds.some((id) => Number(id) === Number(productId))
+    ) {
       applies = true;
     } else if (
       offer.scope === "CATEGORY" &&
-      offer.targetCategory &&
-      (offer.targetCategory.toLowerCase() === category.toLowerCase() ||
-        (categories &&
-          categories.some(
-            (c) => c.toLowerCase() === offer.targetCategory?.toLowerCase()
-          )))
+      matchesCategory(offer.targetCategory, category, categories)
     ) {
       applies = true;
     }

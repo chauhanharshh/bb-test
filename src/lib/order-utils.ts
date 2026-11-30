@@ -8,6 +8,10 @@ export interface ParsedCustomerInfo {
   phone: string;
   address: string;
   paymentMethod: string;
+  couponCode?: string | null;
+  couponPercent?: number;
+  couponDiscount?: number;
+  subtotal?: number;
 }
 
 export function parseCustomerInfo(raw: unknown): ParsedCustomerInfo {
@@ -17,6 +21,10 @@ export function parseCustomerInfo(raw: unknown): ParsedCustomerInfo {
     phone: "",
     address: "",
     paymentMethod: "COD",
+    couponCode: null,
+    couponPercent: 0,
+    couponDiscount: 0,
+    subtotal: 0,
   };
 
   if (!raw) return result;
@@ -36,6 +44,10 @@ export function parseCustomerInfo(raw: unknown): ParsedCustomerInfo {
       phone: (obj.phone || obj.customerPhone || "")?.toString().trim(),
       address: (obj.address || obj.customerAddress || "")?.toString().trim(),
       paymentMethod: (obj.paymentMethod || "COD")?.toString().trim(),
+      couponCode: (obj.couponCode || null)?.toString().trim() || null,
+      couponPercent: Number(obj.couponPercent) || 0,
+      couponDiscount: Number(obj.couponDiscount) || 0,
+      subtotal: Number(obj.subtotal) || 0,
     };
   }
 

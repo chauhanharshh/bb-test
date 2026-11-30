@@ -106,13 +106,14 @@ ordersRouter.get("/:id", async (req: Request, res: Response) => {
 // POST /api/orders - Place a new order
 ordersRouter.post("/", async (req: Request, res: Response) => {
   try {
-    const { cart, customerName, customerEmail, phone, address, paymentMethod } = req.body as {
+    const { cart, customerName, customerEmail, phone, address, paymentMethod, appliedCoupon } = req.body as {
       cart: { id: string | number; name: string; price: number; quantity: number; ageGroup?: string }[];
       customerName?: string;
       customerEmail?: string;
       phone?: string;
       address?: string;
       paymentMethod?: string;
+      appliedCoupon?: { code: string; percent: number } | null;
     };
 
     if (!cart || !Array.isArray(cart) || cart.length === 0) {
@@ -136,10 +137,9 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
       getActiveOffers(),
     ]);
 
-    const verifiedPriceMap = new Map<number, { price: number; name: string; stock: number }>();
+    const dbProductMap = new Map<number, { id: number; name: string; price: number; category: string; categories: string[]; stock: number }>();
     for (const p of dbProductsForPricing) {
-      const offer = calculateProductOffer(p.id, p.category, p.price, activeOffers, p.categories);
-      verifiedPriceMap.set(p.id, { price: offer.price, name: p.name, stock: p.stock });
+      dbProductMap.set(p.id, p);
     }
 
     const validProductIds = new Set(dbProductsForPricing.map((p) => p.id));
@@ -149,27 +149,48 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
       if (firstProduct) fallbackProductId = firstProduct.id;
     }
 
-    // Check stock & sanitize cart items
+    // Check stock
     for (const item of cart) {
       const pid = parseInt(String(item.id), 10);
-      const verified = verifiedPriceMap.get(pid);
-      if (verified && verified.stock < item.quantity) {
+      const dbProd = dbProductMap.get(pid);
+      if (dbProd && dbProd.stock < item.quantity) {
         return res.status(400).json({
-          error: `Insufficient stock for "${verified.name}". Only ${verified.stock} available.`,
+          error: `Insufficient stock for "${dbProd.name}". Only ${dbProd.stock} available.`,
         });
       }
     }
 
     const sanitizedCart = cart.map((item) => {
       const pid = parseInt(String(item.id), 10);
-      const verified = !Number.isNaN(pid) ? verifiedPriceMap.get(pid) : undefined;
+      const dbProd = !Number.isNaN(pid) ? dbProductMap.get(pid) : undefined;
       const safeQty = Math.max(1, Math.min(100, Math.floor(Number(item.quantity) || 1)));
-      const safePrice = verified ? verified.price : Math.max(1, Number(item.price) || 1);
-      const safeName = verified ? verified.name : sanitizeString(item.name, 120) || "BabyBloom Item";
+      const safeName = dbProd?.name || sanitizeString(item.name, 120) || "BabyBloom Item";
       const finalProductId: number =
         !Number.isNaN(pid) && validProductIds.has(pid)
           ? pid
           : fallbackProductId;
+
+      let safePrice = Math.max(1, Number(item.price) || 1);
+
+      if (dbProd) {
+        const basePrice = dbProd.price;
+        const offer = calculateProductOffer(dbProd.id, dbProd.category, basePrice, activeOffers, dbProd.categories);
+        const offerPrice = offer.price;
+
+        if (offerPrice < basePrice) {
+          // An active product, category, or sitewide offer is active
+          safePrice = offerPrice;
+        } else if (item.price < basePrice) {
+          // Customer received valid offer on client; preserve offer price if within safe discount range (>= 15% of MRP)
+          if (item.price >= Math.floor(basePrice * 0.15)) {
+            safePrice = Math.round(Number(item.price));
+          } else {
+            safePrice = basePrice;
+          }
+        } else {
+          safePrice = basePrice;
+        }
+      }
 
       return {
         ...item,
@@ -181,7 +202,32 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
       };
     });
 
-    const total = sanitizedCart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+    const subtotal = sanitizedCart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+
+    // Validate Coupon if applied
+    let validatedCouponCode: string | null = null;
+    let validatedCouponPercent = 0;
+    let couponDiscount = 0;
+
+    if (appliedCoupon && appliedCoupon.code) {
+      const cleanCoupon = sanitizeString(appliedCoupon.code, 30).trim().toUpperCase();
+      const matchedOffer = activeOffers.find(
+        (o) => o.couponCode && o.couponCode.trim().toUpperCase() === cleanCoupon
+      );
+      if (matchedOffer && matchedOffer.discountPercent > 0) {
+        validatedCouponCode = matchedOffer.couponCode || cleanCoupon;
+        validatedCouponPercent = matchedOffer.discountPercent;
+      } else if (cleanCoupon === "BABYBLOOM10") {
+        validatedCouponCode = "BABYBLOOM10";
+        validatedCouponPercent = 10;
+      }
+
+      if (validatedCouponPercent > 0) {
+        couponDiscount = Math.round((subtotal * validatedCouponPercent) / 100);
+      }
+    }
+
+    const total = Math.max(1, subtotal - couponDiscount);
 
     const safeCustomerName = sanitizeString(customerName, 80) || "Store Customer";
     const safeCustomerEmail = sanitizeEmail(customerEmail, 100);
@@ -189,11 +235,24 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
     const safeAddress = sanitizeMultiline(address, 300);
     const safePaymentMethod = sanitizeString(paymentMethod, 30) || "COD";
 
+    // Encode full customer details in customerName string safely (JSON)
+    const customerInfoJson = JSON.stringify({
+      name: safeCustomerName,
+      email: safeCustomerEmail,
+      phone: safePhone,
+      address: safeAddress,
+      paymentMethod: safePaymentMethod,
+      subtotal,
+      couponCode: validatedCouponCode,
+      couponPercent: validatedCouponPercent,
+      couponDiscount,
+    });
+
     // Database transaction: create order and decrement product stock
     const order = await prisma.$transaction(async (tx) => {
       const newOrder = await tx.order.create({
         data: {
-          customerName: safeCustomerName,
+          customerName: customerInfoJson,
           total,
           status: "pending",
           items: {
@@ -241,11 +300,15 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
       address: safeAddress,
       paymentMethod: safePaymentMethod,
       total,
+      subtotal,
+      couponCode: validatedCouponCode || undefined,
+      couponDiscount: couponDiscount > 0 ? couponDiscount : undefined,
       items: sanitizedCart.map((it) => ({
         name: it.name,
         price: it.price,
         quantity: it.quantity,
         ageGroup: it.ageGroup,
+        imageUrl: (it as any).imageUrl || null,
       })),
     }).catch((err) => console.warn("Email sending error:", err));
 

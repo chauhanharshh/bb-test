@@ -25,6 +25,9 @@ export interface OrderEmailData {
   address?: string;
   paymentMethod?: string;
   total: number;
+  subtotal?: number;
+  couponCode?: string | null;
+  couponDiscount?: number;
   items: OrderItemEmailData[];
 }
 
@@ -89,9 +92,23 @@ export async function sendOrderNotificationEmail(order: OrderEmailData) {
             ${itemsHtml}
           </tbody>
           <tfoot>
+            ${
+              order.couponDiscount && order.couponDiscount > 0
+                ? `
+                <tr>
+                  <td colspan="3" style="padding: 8px 8px; text-align: right; font-size: 13px; color: #6b7280;">Subtotal:</td>
+                  <td style="padding: 8px 8px; text-align: right; font-weight: 600; font-size: 14px;">₹${order.subtotal || (order.total + order.couponDiscount)}</td>
+                </tr>
+                <tr>
+                  <td colspan="3" style="padding: 8px 8px; text-align: right; font-size: 13px; color: #ff2b75; font-weight: 600;">Coupon (${order.couponCode || "DISCOUNT"}):</td>
+                  <td style="padding: 8px 8px; text-align: right; font-weight: bold; font-size: 14px; color: #ff2b75;">-₹${order.couponDiscount}</td>
+                </tr>
+                `
+                : ""
+            }
             <tr>
-              <td colspan="3" style="padding: 14px 8px; text-align: right; font-weight: bold; font-size: 15px;">Grand Total:</td>
-              <td style="padding: 14px 8px; text-align: right; font-weight: 800; font-size: 18px; color: #ff2b75;">₹${order.total}</td>
+              <td colspan="3" style="padding: 14px 8px; text-align: right; font-weight: bold; font-size: 15px; border-top: 1px solid #e5e7eb;">Grand Total:</td>
+              <td style="padding: 14px 8px; text-align: right; font-weight: 800; font-size: 18px; color: #ff2b75; border-top: 1px solid #e5e7eb;">₹${order.total}</td>
             </tr>
           </tfoot>
         </table>
