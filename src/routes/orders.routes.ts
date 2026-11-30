@@ -1,6 +1,6 @@
 import { Router, Request, Response } from "express";
 import prisma from "../lib/prisma.js";
-import { sendOrderNotificationEmail } from "../lib/email.js";
+import { sendOrderNotificationEmail, sendOrderApprovedEmailToCustomer, resolveFullImageUrl } from "../lib/email.js";
 import { requireAdminAuth } from "../lib/auth.js";
 import { getActiveOffers, calculateProductOffer } from "../lib/offers.js";
 import { createOrGetInvoiceForOrder } from "../lib/invoices.js";
@@ -280,13 +280,79 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
       return res.status(400).json({ error: "Order status is required" });
     }
 
+    const trimmedStatus = status.trim();
+
     const order = await prisma.order.update({
       where: { id },
-      data: { status: status.trim() },
+      data: { status: trimmedStatus },
       include: {
-        items: true,
+        items: {
+          include: {
+            product: {
+              select: {
+                id: true,
+                name: true,
+                imageUrl: true,
+                images: true,
+              },
+            },
+          },
+        },
       },
     });
+
+    if (trimmedStatus === "approved") {
+      try {
+        const generatedInvoice = await createOrGetInvoiceForOrder(order.id);
+        const parsedCustomer = parseCustomerInfo(order.customerName);
+
+        if (parsedCustomer.email && parsedCustomer.email.includes("@")) {
+          const prods = await prisma.product
+            .findMany({ select: { id: true, name: true, imageUrl: true, images: true } })
+            .catch(() => []);
+          const prodNameMap = new Map<string, string>();
+          for (const p of prods) {
+            const img = p.imageUrl || (p.images && p.images.length > 0 ? p.images[0] : null);
+            if (img) {
+              prodNameMap.set(p.name.trim().toLowerCase(), img);
+            }
+          }
+
+          const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://babybloom.in";
+
+          const emailItems = order.items.map((i: any) => {
+            const rawImg =
+              i.product?.imageUrl ||
+              (i.product?.images && i.product.images.length > 0 ? i.product.images[0] : null) ||
+              prodNameMap.get((i.name || "").trim().toLowerCase()) ||
+              null;
+            return {
+              name: i.name,
+              price: i.price,
+              quantity: i.quantity,
+              ageGroup: i.ageGroup,
+              imageUrl: resolveFullImageUrl(rawImg, baseUrl),
+            };
+          });
+
+          sendOrderApprovedEmailToCustomer({
+            orderId: order.id,
+            invoiceNumber: generatedInvoice?.invoiceNumber,
+            invoice: generatedInvoice,
+            customerName: parsedCustomer.name,
+            customerEmail: parsedCustomer.email,
+            phone: parsedCustomer.phone,
+            address: parsedCustomer.address,
+            paymentMethod: parsedCustomer.paymentMethod,
+            total: order.total,
+            items: emailItems,
+            baseUrl,
+          }).catch((err) => console.error("[Backend Approval Email Error]:", err));
+        }
+      } catch (err) {
+        console.error("[Backend Approval Invoice/Email Error]:", err);
+      }
+    }
 
     return res.json(order);
   } catch (error) {

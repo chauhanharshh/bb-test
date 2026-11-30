@@ -16,6 +16,7 @@ export interface InvoiceLineItem {
   cgstAmount: number;
   sgstRate: number;
   sgstAmount: number;
+  imageUrl?: string | null;
 }
 
 export interface InvoiceData {
@@ -156,7 +157,15 @@ export async function createOrGetInvoiceForOrder(orderId: number): Promise<Invoi
 
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      include: { items: true },
+      include: {
+        items: {
+          include: {
+            product: {
+              select: { id: true, name: true, imageUrl: true, images: true },
+            },
+          },
+        },
+      },
     });
 
     if (!order) return null;
@@ -171,7 +180,7 @@ export async function createOrGetInvoiceForOrder(orderId: number): Promise<Invoi
     let totalCgst = 0;
     let totalSgst = 0;
 
-    const items: InvoiceLineItem[] = (order.items || []).map((it, idx) => {
+    const items: InvoiceLineItem[] = (order.items || []).map((it: any, idx) => {
       const lineTotal = it.price * it.quantity;
       const taxable = Math.round((lineTotal / (1 + gstRate / 100)) * 100) / 100;
       const taxAmount = lineTotal - taxable;
@@ -181,6 +190,8 @@ export async function createOrGetInvoiceForOrder(orderId: number): Promise<Invoi
       subtotalTaxable += taxable;
       totalCgst += cgst;
       totalSgst += sgst;
+
+      const rawImg = it.product?.imageUrl || (it.product?.images && it.product.images.length > 0 ? it.product.images[0] : null);
 
       return {
         sno: idx + 1,
@@ -196,6 +207,7 @@ export async function createOrGetInvoiceForOrder(orderId: number): Promise<Invoi
         cgstAmount: cgst,
         sgstRate,
         sgstAmount: sgst,
+        imageUrl: rawImg || null,
       };
     });
 
