@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import prisma from "../lib/prisma.js";
 import { requireAdminAuth } from "../lib/auth.js";
+import { sanitizeProductInput } from "../lib/sanitize.js";
 
 export const productsRouter = Router();
 
@@ -93,46 +94,26 @@ async function ensureProductColumns() {
 productsRouter.post("/", requireAdminAuth, async (req: Request, res: Response) => {
   try {
     await ensureProductColumns();
-    const { name, description, price, stock, category, categories, ageGroup, ageGroups, style, imageUrl, images, sizes } = req.body;
+    const sanitized = sanitizeProductInput(req.body);
 
-    if (!name || typeof name !== "string" || !name.trim()) {
-      return res.status(400).json({ error: "Product name is required" });
+    if (!sanitized || !sanitized.name) {
+      return res.status(400).json({ error: "Valid product name is required" });
     }
-
-    const finalCategories: string[] = Array.isArray(categories) && categories.length > 0
-      ? categories.map((c: any) => String(c).trim()).filter(Boolean)
-      : (category ? [String(category).trim()] : ["Girls"]);
-
-    const finalAgeGroups: string[] = Array.isArray(ageGroups) && ageGroups.length > 0
-      ? ageGroups.map((a: any) => String(a).trim()).filter(Boolean)
-      : (ageGroup ? [String(ageGroup).trim()] : ["0-1 Yrs"]);
-
-    const finalImages: string[] = Array.isArray(images) && images.length > 0
-      ? images.map((img: any) => String(img).trim()).filter(Boolean)
-      : (imageUrl ? [String(imageUrl).trim()] : []);
-
-    const finalSizes: string[] = Array.isArray(sizes)
-      ? sizes.map((s: any) => String(s).trim()).filter(Boolean)
-      : [];
-
-    const primaryCategory = finalCategories[0] || "Girls";
-    const primaryAgeGroup = finalAgeGroups.join(", ") || "0-1 Yrs";
-    const primaryImage = finalImages[0] || (imageUrl ? String(imageUrl).trim() : null);
 
     const product = await prisma.product.create({
       data: {
-        name: name.trim(),
-        description: description ? String(description).trim() : null,
-        price: parseFloat(price) || 0,
-        stock: parseInt(stock, 10) || 0,
-        category: primaryCategory,
-        categories: finalCategories,
-        ageGroup: primaryAgeGroup,
-        ageGroups: finalAgeGroups,
-        style: style || "Regular",
-        imageUrl: primaryImage,
-        images: finalImages,
-        sizes: finalSizes,
+        name: sanitized.name,
+        description: sanitized.description,
+        price: sanitized.price,
+        stock: sanitized.stock,
+        category: sanitized.category,
+        categories: sanitized.categories,
+        ageGroup: sanitized.ageGroup,
+        ageGroups: sanitized.ageGroups,
+        style: sanitized.style,
+        imageUrl: sanitized.imageUrl,
+        images: sanitized.images,
+        sizes: sanitized.sizes,
       } as any,
     });
 
@@ -152,44 +133,29 @@ productsRouter.put("/:id", requireAdminAuth, async (req: Request, res: Response)
       return res.status(400).json({ error: "Invalid product ID" });
     }
 
-    const { name, description, price, stock, category, categories, ageGroup, ageGroups, style, imageUrl, images, sizes } = req.body;
+    const sanitized = sanitizeProductInput(req.body);
+    if (!sanitized) {
+      return res.status(400).json({ error: "Invalid product data" });
+    }
 
     const updateData: any = {};
-
-    if (name !== undefined) updateData.name = String(name).trim();
-    if (description !== undefined) updateData.description = description ? String(description).trim() : null;
-    if (price !== undefined) updateData.price = parseFloat(price);
-    if (stock !== undefined) updateData.stock = parseInt(stock, 10) || 0;
-    if (style !== undefined) updateData.style = style || "Regular";
-
-    if (sizes !== undefined) {
-      updateData.sizes = Array.isArray(sizes)
-        ? sizes.map((s: any) => String(s).trim()).filter(Boolean)
-        : [];
+    if (req.body.name !== undefined) updateData.name = sanitized.name;
+    if (req.body.description !== undefined) updateData.description = sanitized.description;
+    if (req.body.price !== undefined) updateData.price = sanitized.price;
+    if (req.body.stock !== undefined) updateData.stock = sanitized.stock;
+    if (req.body.style !== undefined) updateData.style = sanitized.style;
+    if (req.body.sizes !== undefined) updateData.sizes = sanitized.sizes;
+    if (req.body.categories !== undefined || req.body.category !== undefined) {
+      updateData.categories = sanitized.categories;
+      updateData.category = sanitized.category;
     }
-
-    if (categories !== undefined || category !== undefined) {
-      const finalCategories: string[] = Array.isArray(categories) && categories.length > 0
-        ? categories.map((c: any) => String(c).trim()).filter(Boolean)
-        : (category ? [String(category).trim()] : ["Girls"]);
-      updateData.categories = finalCategories;
-      updateData.category = finalCategories[0] || "Girls";
+    if (req.body.ageGroups !== undefined || req.body.ageGroup !== undefined) {
+      updateData.ageGroups = sanitized.ageGroups;
+      updateData.ageGroup = sanitized.ageGroup;
     }
-
-    if (ageGroups !== undefined || ageGroup !== undefined) {
-      const finalAgeGroups: string[] = Array.isArray(ageGroups) && ageGroups.length > 0
-        ? ageGroups.map((a: any) => String(a).trim()).filter(Boolean)
-        : (ageGroup ? [String(ageGroup).trim()] : ["0-1 Yrs"]);
-      updateData.ageGroups = finalAgeGroups;
-      updateData.ageGroup = finalAgeGroups.join(", ") || "0-1 Yrs";
-    }
-
-    if (images !== undefined || imageUrl !== undefined) {
-      const finalImages: string[] = Array.isArray(images) && images.length > 0
-        ? images.map((img: any) => String(img).trim()).filter(Boolean)
-        : (imageUrl ? [String(imageUrl).trim()] : []);
-      updateData.images = finalImages;
-      updateData.imageUrl = finalImages[0] || (imageUrl ? String(imageUrl).trim() : null);
+    if (req.body.images !== undefined || req.body.imageUrl !== undefined) {
+      updateData.images = sanitized.images;
+      updateData.imageUrl = sanitized.imageUrl;
     }
 
     const product = await prisma.product.update({

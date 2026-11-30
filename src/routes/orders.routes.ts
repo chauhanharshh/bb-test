@@ -5,14 +5,7 @@ import { requireAdminAuth } from "../lib/auth.js";
 import { getActiveOffers, calculateProductOffer } from "../lib/offers.js";
 import { createOrGetInvoiceForOrder } from "../lib/invoices.js";
 import { parseCustomerInfo } from "../lib/order-utils.js";
-
-function sanitizeInput(val?: string, maxLen = 200): string {
-  if (!val || typeof val !== "string") return "";
-  return val
-    .replace(/[<>]/g, "")
-    .trim()
-    .slice(0, maxLen);
-}
+import { sanitizeString, sanitizeEmail, sanitizePhone, sanitizeMultiline } from "../lib/sanitize.js";
 
 export const ordersRouter = Router();
 
@@ -172,7 +165,7 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
       const verified = !Number.isNaN(pid) ? verifiedPriceMap.get(pid) : undefined;
       const safeQty = Math.max(1, Math.min(100, Math.floor(Number(item.quantity) || 1)));
       const safePrice = verified ? verified.price : Math.max(1, Number(item.price) || 1);
-      const safeName = verified ? verified.name : sanitizeInput(item.name, 120) || "BabyBloom Item";
+      const safeName = verified ? verified.name : sanitizeString(item.name, 120) || "BabyBloom Item";
       const finalProductId: number =
         !Number.isNaN(pid) && validProductIds.has(pid)
           ? pid
@@ -184,17 +177,17 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
         name: safeName,
         price: safePrice,
         quantity: safeQty,
-        ageGroup: sanitizeInput(item.ageGroup, 40) || "0-1 Yrs",
+        ageGroup: sanitizeString(item.ageGroup, 40) || "0-1 Yrs",
       };
     });
 
     const total = sanitizedCart.reduce((sum, item) => sum + item.price * item.quantity, 0);
 
-    const safeCustomerName = sanitizeInput(customerName, 80) || "Store Customer";
-    const safeCustomerEmail = sanitizeInput(customerEmail, 100);
-    const safePhone = sanitizeInput(phone, 20);
-    const safeAddress = sanitizeInput(address, 300);
-    const safePaymentMethod = sanitizeInput(paymentMethod, 30) || "COD";
+    const safeCustomerName = sanitizeString(customerName, 80) || "Store Customer";
+    const safeCustomerEmail = sanitizeEmail(customerEmail, 100);
+    const safePhone = sanitizePhone(phone, 20);
+    const safeAddress = sanitizeMultiline(address, 300);
+    const safePaymentMethod = sanitizeString(paymentMethod, 30) || "COD";
 
     // Database transaction: create order and decrement product stock
     const order = await prisma.$transaction(async (tx) => {
@@ -275,12 +268,10 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
       return res.status(400).json({ error: "Invalid order ID" });
     }
 
-    const { status } = req.body;
-    if (!status || typeof status !== "string") {
-      return res.status(400).json({ error: "Order status is required" });
+    const trimmedStatus = sanitizeString(req.body?.status, 20).toLowerCase();
+    if (!["pending", "approved", "rejected"].includes(trimmedStatus)) {
+      return res.status(400).json({ error: "Valid order status is required (pending, approved, rejected)" });
     }
-
-    const trimmedStatus = status.trim();
 
     const order = await prisma.order.update({
       where: { id },

@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import prisma from "../lib/prisma.js";
 import { requireAdminAuth } from "../lib/auth.js";
+import { sanitizeBannerInput } from "../lib/sanitize.js";
 
 export const bannersRouter = Router();
 
@@ -22,20 +23,20 @@ bannersRouter.get("/", async (req: Request, res: Response) => {
 // POST /api/banners (Admin only)
 bannersRouter.post("/", requireAdminAuth, async (req: Request, res: Response) => {
   try {
-    const { imageUrl, title, alt, linkUrl, order, isActive } = req.body;
+    const sanitized = sanitizeBannerInput(req.body);
 
-    if (!imageUrl) {
-      return res.status(400).json({ error: "Image URL is required" });
+    if (!sanitized || !sanitized.imageUrl) {
+      return res.status(400).json({ error: "Valid image URL is required" });
     }
 
     const banner = await prisma.banner.create({
       data: {
-        imageUrl,
-        title: title || "",
-        alt: alt || "Babybloom Banner",
-        linkUrl: linkUrl || "/shop",
-        order: typeof order === "number" ? order : parseInt(order) || 0,
-        isActive: isActive !== undefined ? Boolean(isActive) : true,
+        imageUrl: sanitized.imageUrl,
+        title: sanitized.title,
+        alt: sanitized.alt,
+        linkUrl: sanitized.linkUrl,
+        order: sanitized.order,
+        isActive: sanitized.isActive,
       },
     });
 
@@ -52,18 +53,19 @@ bannersRouter.put("/:id", requireAdminAuth, async (req: Request, res: Response) 
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) return res.status(400).json({ error: "Invalid banner ID" });
 
-    const { imageUrl, title, alt, linkUrl, order, isActive } = req.body;
+    const sanitized = sanitizeBannerInput(req.body);
+
+    const data: Record<string, unknown> = {};
+    if (req.body.imageUrl !== undefined) data.imageUrl = sanitized?.imageUrl;
+    if (req.body.title !== undefined) data.title = sanitized?.title;
+    if (req.body.alt !== undefined) data.alt = sanitized?.alt;
+    if (req.body.linkUrl !== undefined) data.linkUrl = sanitized?.linkUrl;
+    if (req.body.order !== undefined) data.order = sanitized?.order;
+    if (req.body.isActive !== undefined) data.isActive = sanitized?.isActive;
 
     const banner = await prisma.banner.update({
       where: { id },
-      data: {
-        imageUrl: imageUrl !== undefined ? imageUrl : undefined,
-        title: title !== undefined ? title : undefined,
-        alt: alt !== undefined ? alt : undefined,
-        linkUrl: linkUrl !== undefined ? linkUrl : undefined,
-        order: order !== undefined ? (typeof order === "number" ? order : parseInt(order) || 0) : undefined,
-        isActive: isActive !== undefined ? Boolean(isActive) : undefined,
-      },
+      data,
     });
 
     return res.json(banner);

@@ -7,6 +7,7 @@ import {
   dbDeleteSection,
 } from "../lib/sections.js";
 import { requireAdminAuth } from "../lib/auth.js";
+import { sanitizeSectionInput } from "../lib/sanitize.js";
 
 export const sectionsRouter = Router();
 
@@ -46,12 +47,12 @@ sectionsRouter.get("/:id", async (req: Request, res: Response) => {
 // POST /api/sections - Create section (Admin only)
 sectionsRouter.post("/", requireAdminAuth, async (req: Request, res: Response) => {
   try {
-    const { title } = req.body;
-    if (!title || typeof title !== "string" || !title.trim()) {
+    const sanitized = sanitizeSectionInput(req.body);
+    if (!sanitized || !sanitized.title) {
       return res.status(400).json({ error: "Section title is required" });
     }
 
-    const created = await dbCreateSection(req.body);
+    const created = await dbCreateSection(sanitized);
     return res.status(201).json(created);
   } catch (error) {
     console.error("Error creating section:", error);
@@ -67,7 +68,12 @@ sectionsRouter.put("/:id", requireAdminAuth, async (req: Request, res: Response)
       return res.status(400).json({ error: "Invalid section ID" });
     }
 
-    const updated = await dbUpdateSection(id, req.body);
+    const sanitized = sanitizeSectionInput(req.body);
+    if (!sanitized) {
+      return res.status(400).json({ error: "Invalid section data" });
+    }
+
+    const updated = await dbUpdateSection(id, sanitized);
     if (!updated) {
       return res.status(404).json({ error: "Section not found" });
     }

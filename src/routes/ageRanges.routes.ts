@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import prisma from "../lib/prisma.js";
 import { requireAdminAuth } from "../lib/auth.js";
+import { sanitizeAgeRangeInput } from "../lib/sanitize.js";
 
 export const ageRangesRouter = Router();
 
@@ -40,12 +41,12 @@ ageRangesRouter.get("/", async (_req: Request, res: Response) => {
 // POST /api/age-ranges (Admin only)
 ageRangesRouter.post("/", requireAdminAuth, async (req: Request, res: Response) => {
   try {
-    const { name } = req.body;
-    if (!name || typeof name !== "string" || !name.trim()) {
+    const sanitized = sanitizeAgeRangeInput(req.body);
+    if (!sanitized || !sanitized.name) {
       return res.status(400).json({ error: "Age range name is required" });
     }
 
-    const trimmed = name.trim();
+    const trimmed = sanitized.name;
     const existing = await prisma.ageRange.findUnique({
       where: { name: trimmed },
     });
@@ -80,12 +81,12 @@ ageRangesRouter.put("/:id", requireAdminAuth, async (req: Request, res: Response
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) return res.status(400).json({ error: "Invalid ID" });
 
-    const { name } = req.body;
-    if (!name || typeof name !== "string" || !name.trim()) {
+    const sanitized = sanitizeAgeRangeInput(req.body);
+    if (!sanitized || !sanitized.name) {
       return res.status(400).json({ error: "Age range name is required" });
     }
 
-    const trimmed = name.trim();
+    const trimmed = sanitized.name;
 
     // Check if duplicate name in another item
     let duplicate = null;

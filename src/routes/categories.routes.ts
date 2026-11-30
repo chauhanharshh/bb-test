@@ -1,14 +1,10 @@
 import { Router, Request, Response } from "express";
 import prisma from "../lib/prisma.js";
 import { requireAdminAuth } from "../lib/auth.js";
+import { sanitizeCategoryInput, sanitizeString, sanitizeMultiline, sanitizeUrl, sanitizeSlug } from "../lib/sanitize.js";
 
 function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s-]/g, "")
-    .replace(/[\s_-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+  return sanitizeSlug(text);
 }
 
 export const categoriesRouter = Router();
@@ -51,14 +47,14 @@ categoriesRouter.get("/", async (_req: Request, res: Response) => {
 // POST /api/categories - Create category (Admin only)
 categoriesRouter.post("/", requireAdminAuth, async (req: Request, res: Response) => {
   try {
-    const { name, description, imageUrl, subcategories } = req.body;
+    const sanitized = sanitizeCategoryInput(req.body);
 
-    if (!name || typeof name !== "string" || !name.trim()) {
+    if (!sanitized || !sanitized.name) {
       return res.status(400).json({ error: "Category name is required" });
     }
 
-    const trimmedName = name.trim();
-    const slug = slugify(trimmedName);
+    const { name: trimmedName, description, imageUrl, slug } = sanitized;
+    let subcategoryData = sanitized.subcategories;
 
     const existing = await prisma.category.findFirst({
       where: {
@@ -71,16 +67,6 @@ categoriesRouter.post("/", requireAdminAuth, async (req: Request, res: Response)
 
     if (existing) {
       return res.status(409).json({ error: `Category "${trimmedName}" already exists` });
-    }
-
-    let subcategoryData: { name: string; slug: string }[] = [];
-    if (Array.isArray(subcategories)) {
-      subcategoryData = subcategories
-        .filter((s: unknown): s is string => typeof s === "string" && s.trim().length > 0)
-        .map((s: string) => ({
-          name: s.trim(),
-          slug: slugify(s.trim()),
-        }));
     }
 
     if (subcategoryData.length === 0) {
@@ -129,12 +115,15 @@ categoriesRouter.put("/:id", requireAdminAuth, async (req: Request, res: Respons
 
     const { name, description, imageUrl } = req.body;
     const data: any = {};
-    if (name && typeof name === "string") {
-      data.name = name.trim();
-      data.slug = slugify(name.trim());
+    if (name !== undefined) {
+      const sanitizedName = sanitizeString(name, 80);
+      if (sanitizedName) {
+        data.name = sanitizedName;
+        data.slug = slugify(sanitizedName);
+      }
     }
-    if (description !== undefined) data.description = description ? String(description).trim() : null;
-    if (imageUrl !== undefined) data.imageUrl = imageUrl ? String(imageUrl).trim() : null;
+    if (description !== undefined) data.description = sanitizeMultiline(description, 500) || null;
+    if (imageUrl !== undefined) data.imageUrl = sanitizeUrl(imageUrl, 1000) || null;
 
     const updated = await prisma.category.update({
       where: { id },

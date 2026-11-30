@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import prisma from "../lib/prisma.js";
 import { requireAdminAuth } from "../lib/auth.js";
+import { sanitizeLabelSizeInput } from "../lib/sanitize.js";
 
 export const labelSizesRouter = Router();
 
@@ -106,12 +107,12 @@ labelSizesRouter.get("/", async (_req: Request, res: Response) => {
 labelSizesRouter.post("/", requireAdminAuth, async (req: Request, res: Response) => {
   try {
     await ensureTable();
-    const { name } = req.body;
-    if (!name || typeof name !== "string" || !name.trim()) {
+    const sanitized = sanitizeLabelSizeInput(req.body);
+    if (!sanitized || !sanitized.name) {
       return res.status(400).json({ error: "Label size name is required" });
     }
 
-    const trimmed = name.trim();
+    const trimmed = sanitized.name;
     let existing = null;
     try {
       existing = await (prisma as any).labelSize.findUnique({
@@ -166,12 +167,12 @@ labelSizesRouter.put("/:id", requireAdminAuth, async (req: Request, res: Respons
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) return res.status(400).json({ error: "Invalid ID" });
 
-    const { name } = req.body;
-    if (!name || typeof name !== "string" || !name.trim()) {
+    const sanitized = sanitizeLabelSizeInput(req.body);
+    if (!sanitized || !sanitized.name) {
       return res.status(400).json({ error: "Label size name is required" });
     }
 
-    const trimmed = name.trim();
+    const trimmed = sanitized.name;
     let updated: any = null;
     try {
       updated = await (prisma as any).labelSize.update({
