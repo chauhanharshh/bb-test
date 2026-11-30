@@ -1,9 +1,151 @@
+import crypto from "crypto";
 import { Router, Request, Response } from "express";
 import prisma from "../lib/prisma.js";
 import { requireAdminAuth } from "../lib/auth.js";
 import { sanitizeMultiline, sanitizeString, sanitizeEmail } from "../lib/sanitize.js";
 
 export const reviewsRouter = Router();
+
+function verifyOrderReviewToken(orderId: number, token: string): boolean {
+  if (!token || !Number.isFinite(orderId) || orderId <= 0) return false;
+  const secret = process.env.REVIEW_TOKEN_SECRET || "babybloom-order-review-secret-2026";
+  const expected = crypto
+    .createHmac("sha256", secret)
+    .update(`babybloom-review-order-${orderId}`)
+    .digest("hex")
+    .slice(0, 32);
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(String(token).trim(), "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function parseCustomerMeta(rawCustomerName: string | null | undefined) {
+  if (!rawCustomerName) return { name: "", email: "" };
+  try {
+    const parsed = JSON.parse(rawCustomerName);
+    if (parsed && typeof parsed === "object") {
+      return {
+        name: typeof parsed.name === "string" ? parsed.name : "",
+        email: typeof parsed.email === "string" ? parsed.email : "",
+      };
+    }
+  } catch {
+    // Plain text customerName
+  }
+  return { name: rawCustomerName, email: "" };
+}
+
+// GET /api/reviews/order?orderId=24&token=...
+reviewsRouter.get("/order", async (req: Request, res: Response) => {
+  try {
+    const orderId = parseInt(String(req.query.orderId || ""), 10);
+    const token = String(req.query.token || "");
+
+    if (isNaN(orderId) || !verifyOrderReviewToken(orderId, token)) {
+      return res.status(403).json({ error: "Invalid or expired order review link." });
+    }
+
+    const order = await prisma.order.findUnique({
+      where: { id: orderId },
+      include: {
+        user: { select: { id: true, name: true, email: true } },
+        items: {
+          include: {
+            variant: { include: { images: { orderBy: { sortOrder: "asc" } } } },
+            product: { select: { id: true, name: true, imageUrl: true, images: true } },
+          },
+        },
+      },
+    });
+
+    if (!order) {
+      return res.status(404).json({ error: "Order not found." });
+    }
+
+    if (order.status.toLowerCase() !== "approved") {
+      return res.status(403).json({
+        error: "Reviews are only available once your order is confirmed & approved.",
+      });
+    }
+
+    const meta = parseCustomerMeta(order.customerName);
+    const customerName = meta.name || order.user?.name || "Customer";
+    const customerEmail = meta.email || order.user?.email || "";
+
+    const productIds = Array.from(new Set(order.items.map((i) => i.productId)));
+    let reviewUserId = order.userId;
+    if (!reviewUserId && customerEmail) {
+      const matchedUser = await prisma.user.findUnique({
+        where: { email: customerEmail.toLowerCase() },
+        select: { id: true },
+      });
+      if (matchedUser) reviewUserId = matchedUser.id;
+    }
+
+    const existingReviews =
+      reviewUserId && productIds.length > 0
+        ? await prisma.review.findMany({
+            where: { userId: reviewUserId, productId: { in: productIds } },
+            orderBy: { createdAt: "desc" },
+          })
+        : [];
+
+    const reviewByProduct = new Map<number, (typeof existingReviews)[number]>();
+    for (const r of existingReviews) {
+      if (!reviewByProduct.has(r.productId)) reviewByProduct.set(r.productId, r);
+    }
+
+    const productMap = new Map<number, any>();
+    for (const item of order.items) {
+      const variantImg =
+        item.variant?.images?.find((img) => img.isPrimary)?.imageUrl ||
+        item.variant?.images?.[0]?.imageUrl;
+      const img =
+        variantImg ||
+        item.product?.imageUrl ||
+        (item.product?.images && item.product.images.length > 0 ? item.product.images[0] : null) ||
+        null;
+      const sizeLabel = item.variant?.size || item.ageGroup || "Standard";
+      const existing = productMap.get(item.productId);
+      const existingRev = reviewByProduct.get(item.productId) || null;
+
+      if (existing) {
+        existing.quantity += item.quantity;
+        if (sizeLabel && !existing.sizes.includes(sizeLabel)) existing.sizes.push(sizeLabel);
+      } else {
+        productMap.set(item.productId, {
+          productId: item.productId,
+          name: item.product?.name || item.name,
+          imageUrl: img,
+          price: item.price,
+          quantity: item.quantity,
+          sizes: sizeLabel ? [sizeLabel] : [],
+          existingReview: existingRev
+            ? {
+                id: existingRev.id,
+                rating: existingRev.rating,
+                title: existingRev.title,
+                comment: existingRev.comment,
+                createdAt: existingRev.createdAt,
+              }
+            : null,
+        });
+      }
+    }
+
+    return res.json({
+      orderId: order.id,
+      customerName,
+      customerEmail,
+      createdAt: order.createdAt,
+      items: Array.from(productMap.values()),
+    });
+  } catch (error) {
+    console.error("GET /api/reviews/order error:", error);
+    return res.status(500).json({ error: "Failed to load order items for review." });
+  }
+});
 
 // GET /api/reviews?productId=123
 reviewsRouter.get("/", async (req: Request, res: Response) => {
@@ -45,7 +187,53 @@ reviewsRouter.post("/", async (req: Request, res: Response) => {
     const email = sanitizeEmail(req.body?.email, 100);
 
     let userId = req.body?.userId ? parseInt(String(req.body.userId), 10) : NaN;
-    if (!isNaN(userId)) {
+    const orderId = req.body?.orderId ? parseInt(String(req.body.orderId), 10) : NaN;
+    const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+
+    if (!isNaN(orderId) && token) {
+      if (!verifyOrderReviewToken(orderId, token)) {
+        return res.status(403).json({ error: "Invalid or expired review link." });
+      }
+      const order = await prisma.order.findUnique({
+        where: { id: orderId },
+        include: {
+          user: { select: { id: true, name: true, email: true } },
+          items: { select: { productId: true } },
+        },
+      });
+      if (!order || order.status.toLowerCase() !== "approved") {
+        return res.status(403).json({
+          error: "Only confirmed & approved orders can be reviewed.",
+        });
+      }
+      if (!order.items.some((i) => i.productId === productId)) {
+        return res.status(403).json({
+          error: "You can only review products that were part of this order.",
+        });
+      }
+      if (order.userId) {
+        userId = order.userId;
+      } else {
+        const meta = parseCustomerMeta(order.customerName);
+        const lookupEmail = email || meta.email || `order_${orderId}@babybloom.local`;
+        const customerRole = await prisma.role.upsert({
+          where: { roleName: "CUSTOMER" },
+          update: {},
+          create: { roleName: "CUSTOMER" },
+        });
+        const user = await prisma.user.upsert({
+          where: { email: lookupEmail },
+          update: {},
+          create: {
+            name: meta.name || name,
+            email: lookupEmail,
+            password: "GUEST_ACCOUNT_NO_PASSWORD",
+            roleId: customerRole.id,
+          },
+        });
+        userId = user.id;
+      }
+    } else if (!isNaN(userId)) {
       const hasOrder = await prisma.order.findFirst({
         where: {
           userId,
