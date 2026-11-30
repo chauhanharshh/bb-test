@@ -487,14 +487,19 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
       where: { id },
       data: { status: trimmedStatus },
       include: {
+        user: {
+          include: { addresses: true },
+        },
         items: {
           include: {
+            variant: {
+              include: { images: { orderBy: { sortOrder: "asc" } } },
+            },
             product: {
-              select: {
-                id: true,
-                name: true,
-                imageUrl: true,
-                images: true,
+              include: {
+                variants: {
+                  include: { images: { orderBy: { sortOrder: "asc" } } },
+                },
               },
             },
           },
@@ -505,14 +510,29 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
     if (trimmedStatus === "approved" || trimmedStatus === "rejected") {
       try {
         const parsedCustomer = parseCustomerInfo(order.customerName);
+        const userAddress = (order as any).user?.addresses?.[0]?.address;
+        const resolvedName = parsedCustomer.name || (order as any).user?.name || "Customer";
+        const resolvedEmail = parsedCustomer.email || (order as any).user?.email || "";
+        const resolvedPhone = parsedCustomer.phone || (order as any).user?.phone || "";
+        const resolvedAddress = parsedCustomer.address || userAddress || "";
+        const resolvedTotal = order.totalAmount ?? order.total;
 
-        if (parsedCustomer.email && parsedCustomer.email.includes("@")) {
+        if (resolvedEmail && resolvedEmail.includes("@") && !resolvedEmail.endsWith("@babybloom.local")) {
           const prods = await prisma.product
-            .findMany({ select: { id: true, name: true, imageUrl: true, images: true } })
+            .findMany({
+              include: {
+                variants: {
+                  include: { images: { orderBy: { sortOrder: "asc" } } },
+                },
+              },
+            })
             .catch(() => []);
           const prodNameMap = new Map<string, string>();
           for (const p of prods) {
-            const img = p.imageUrl || (p.images && p.images.length > 0 ? p.images[0] : null);
+            const vImg =
+              p.variants?.[0]?.images?.find((img) => img.isPrimary)?.imageUrl ||
+              p.variants?.[0]?.images?.[0]?.imageUrl;
+            const img = vImg || p.imageUrl || (p.images && p.images.length > 0 ? p.images[0] : null);
             if (img) {
               prodNameMap.set(p.name.trim().toLowerCase(), img);
             }
@@ -521,7 +541,13 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
           const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://www.babyybloom.com";
 
           const emailItems = order.items.map((i: any) => {
+            const vImg =
+              i.variant?.images?.find((img: any) => img.isPrimary)?.imageUrl ||
+              i.variant?.images?.[0]?.imageUrl ||
+              i.product?.variants?.[0]?.images?.find((img: any) => img.isPrimary)?.imageUrl ||
+              i.product?.variants?.[0]?.images?.[0]?.imageUrl;
             const rawImg =
+              vImg ||
               i.product?.imageUrl ||
               (i.product?.images && i.product.images.length > 0 ? i.product.images[0] : null) ||
               prodNameMap.get((i.name || "").trim().toLowerCase()) ||
@@ -530,7 +556,7 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
               name: i.name,
               price: i.price,
               quantity: i.quantity,
-              ageGroup: i.ageGroup,
+              ageGroup: i.variant?.size || i.ageGroup,
               imageUrl: resolveFullImageUrl(rawImg, baseUrl),
             };
           });
@@ -541,12 +567,12 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
               orderId: order.id,
               invoiceNumber: generatedInvoice?.invoiceNumber,
               invoice: generatedInvoice,
-              customerName: parsedCustomer.name,
-              customerEmail: parsedCustomer.email,
-              phone: parsedCustomer.phone,
-              address: parsedCustomer.address,
+              customerName: resolvedName,
+              customerEmail: resolvedEmail,
+              phone: resolvedPhone,
+              address: resolvedAddress,
               paymentMethod: parsedCustomer.paymentMethod,
-              total: order.total,
+              total: resolvedTotal,
               subtotal: parsedCustomer.subtotal,
               couponCode: parsedCustomer.couponCode,
               couponDiscount: parsedCustomer.couponDiscount,
@@ -556,12 +582,12 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
           } else {
             sendOrderRejectedEmailToCustomer({
               orderId: order.id,
-              customerName: parsedCustomer.name,
-              customerEmail: parsedCustomer.email,
-              phone: parsedCustomer.phone,
-              address: parsedCustomer.address,
+              customerName: resolvedName,
+              customerEmail: resolvedEmail,
+              phone: resolvedPhone,
+              address: resolvedAddress,
               paymentMethod: parsedCustomer.paymentMethod,
-              total: order.total,
+              total: resolvedTotal,
               subtotal: parsedCustomer.subtotal,
               couponCode: parsedCustomer.couponCode,
               couponDiscount: parsedCustomer.couponDiscount,

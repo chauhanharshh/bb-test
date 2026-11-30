@@ -158,10 +158,26 @@ export async function createOrGetInvoiceForOrder(orderId: number): Promise<Invoi
     const order = await prisma.order.findUnique({
       where: { id: orderId },
       include: {
+        user: {
+          include: {
+            addresses: true,
+          },
+        },
         items: {
           include: {
+            variant: {
+              include: {
+                images: { orderBy: { sortOrder: "asc" } },
+              },
+            },
             product: {
-              select: { id: true, name: true, imageUrl: true, images: true },
+              include: {
+                variants: {
+                  include: {
+                    images: { orderBy: { sortOrder: "asc" } },
+                  },
+                },
+              },
             },
           },
         },
@@ -172,16 +188,16 @@ export async function createOrGetInvoiceForOrder(orderId: number): Promise<Invoi
 
     const store = await getStoreProfile();
 
-    const gstRate = 5; // 5% GST on apparel
-    const cgstRate = 2.5;
-    const sgstRate = 2.5;
-
     let subtotalTaxable = 0;
     let totalCgst = 0;
     let totalSgst = 0;
 
     const items: InvoiceLineItem[] = (order.items || []).map((it: any, idx) => {
-      const lineTotal = it.price * it.quantity;
+      const gstRate = it.product?.gstRate ?? (it.price <= 1000 ? 5 : 12);
+      const cgstRate = gstRate / 2;
+      const sgstRate = gstRate / 2;
+
+      const lineTotal = it.subtotal ?? it.price * it.quantity;
       const taxable = Math.round((lineTotal / (1 + gstRate / 100)) * 100) / 100;
       const taxAmount = lineTotal - taxable;
       const cgst = Math.round((taxAmount / 2) * 100) / 100;
@@ -191,12 +207,20 @@ export async function createOrGetInvoiceForOrder(orderId: number): Promise<Invoi
       totalCgst += cgst;
       totalSgst += sgst;
 
-      const rawImg = it.product?.imageUrl || (it.product?.images && it.product.images.length > 0 ? it.product.images[0] : null);
+      const variantImg =
+        it.variant?.images?.find((img: any) => img.isPrimary)?.imageUrl ||
+        it.variant?.images?.[0]?.imageUrl ||
+        it.product?.variants?.[0]?.images?.find((img: any) => img.isPrimary)?.imageUrl ||
+        it.product?.variants?.[0]?.images?.[0]?.imageUrl;
+      const rawImg =
+        variantImg ||
+        it.product?.imageUrl ||
+        (it.product?.images && it.product.images.length > 0 ? it.product.images[0] : null);
 
       return {
         sno: idx + 1,
         name: it.name,
-        ageGroup: it.ageGroup || "N/A",
+        ageGroup: it.variant?.size || it.ageGroup || "N/A",
         hsnCode: "6111", // Baby garments HSN code
         quantity: it.quantity,
         unitPrice: it.price,
@@ -211,7 +235,7 @@ export async function createOrGetInvoiceForOrder(orderId: number): Promise<Invoi
       };
     });
 
-    const grandTotal = order.total;
+    const grandTotal = order.totalAmount ?? order.total;
     const totalTax = Math.round((totalCgst + totalSgst) * 100) / 100;
     const subtotal = Math.round((grandTotal - totalTax) * 100) / 100;
 
@@ -228,6 +252,12 @@ export async function createOrGetInvoiceForOrder(orderId: number): Promise<Invoi
       .join(", ");
 
     const customer = parseCustomerInfo(order.customerName);
+    const userAddress = order.user?.addresses?.[0]?.address;
+    const resolvedCustomerName = customer.name || order.user?.name || "Customer";
+    const resolvedCustomerEmail = customer.email || order.user?.email || "";
+    const resolvedCustomerPhone = customer.phone || order.user?.phone || "";
+    const resolvedCustomerAddress = customer.address || userAddress || "";
+
     const primaryAdmin = await prisma.admin.findFirst({ select: { id: true } }).catch(() => null);
 
     const created = await prisma.invoice.create({
@@ -235,10 +265,10 @@ export async function createOrGetInvoiceForOrder(orderId: number): Promise<Invoi
         invoiceNumber,
         orderId: order.id,
         adminId: primaryAdmin?.id ?? null,
-        customerName: customer.name,
-        customerEmail: customer.email,
-        customerPhone: customer.phone,
-        customerAddress: customer.address,
+        customerName: resolvedCustomerName,
+        customerEmail: resolvedCustomerEmail,
+        customerPhone: resolvedCustomerPhone,
+        customerAddress: resolvedCustomerAddress,
         paymentMethod: customer.paymentMethod || "COD",
         storeName: store.storeName,
         storeGstNumber: store.gstNumber || "",
