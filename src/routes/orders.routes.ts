@@ -14,9 +14,27 @@ ordersRouter.get("/", requireAdminAuth, async (_req: Request, res: Response) => 
   try {
     const orders = await prisma.order.findMany({
       include: {
+        user: {
+          include: {
+            addresses: true,
+          },
+        },
         items: {
           include: {
-            product: true,
+            variant: {
+              include: {
+                images: { orderBy: { sortOrder: "asc" } },
+              },
+            },
+            product: {
+              include: {
+                variants: {
+                  include: {
+                    images: { orderBy: { sortOrder: "asc" } },
+                  },
+                },
+              },
+            },
           },
         },
       },
@@ -26,7 +44,13 @@ ordersRouter.get("/", requireAdminAuth, async (_req: Request, res: Response) => 
     // Secondary fallback map to match products by ID or Name
     const prods = await prisma.product
       .findMany({
-        select: { id: true, name: true, imageUrl: true, images: true },
+        include: {
+          variants: {
+            include: {
+              images: { orderBy: { sortOrder: "asc" } },
+            },
+          },
+        },
       })
       .catch(() => []);
     const productMap = new Map<string, any>();
@@ -37,17 +61,24 @@ ordersRouter.get("/", requireAdminAuth, async (_req: Request, res: Response) => 
 
     const formatted = orders.map((order) => {
       const customer = parseCustomerInfo(order.customerName);
+      const userAddress = order.user?.addresses?.[0]?.address;
       const items = (order.items || []).map((item) => {
         const prod =
           item.product ||
           productMap.get(`id_${item.productId}`) ||
           productMap.get(item.name?.trim().toLowerCase());
+        const variantImg =
+          item.variant?.images?.find((img) => img.isPrimary)?.imageUrl ||
+          item.variant?.images?.[0]?.imageUrl ||
+          prod?.variants?.[0]?.images?.find((img: any) => img.isPrimary)?.imageUrl ||
+          prod?.variants?.[0]?.images?.[0]?.imageUrl;
         const imageUrl =
-          prod?.imageUrl || prod?.images?.[0] || null;
+          variantImg || prod?.imageUrl || prod?.images?.[0] || null;
 
         return {
           ...item,
           productId: item.productId || prod?.id,
+          subtotal: item.subtotal ?? item.price * item.quantity,
           imageUrl,
           product: prod || item.product || null,
         };
@@ -55,10 +86,12 @@ ordersRouter.get("/", requireAdminAuth, async (_req: Request, res: Response) => 
 
       return {
         ...order,
-        customerName: customer.name,
-        customerEmail: customer.email,
-        phone: customer.phone,
-        address: customer.address,
+        orderNo: order.orderNo || `BB-ORD-${String(order.id).padStart(4, "0")}`,
+        total: order.totalAmount ?? order.total,
+        customerName: customer.name || order.user?.name || "Customer",
+        customerEmail: customer.email || order.user?.email || "",
+        phone: customer.phone || order.user?.phone || "",
+        address: customer.address || userAddress || "",
         paymentMethod: customer.paymentMethod,
         rawCustomerName: order.customerName,
         items,

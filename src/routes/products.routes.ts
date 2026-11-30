@@ -5,6 +5,44 @@ import { sanitizeProductInput } from "../lib/sanitize.js";
 
 export const productsRouter = Router();
 
+function enrichProductFromER(product: any) {
+  const variants = Array.isArray(product.variants) ? product.variants : [];
+  const variantImages = variants.flatMap((v: any) =>
+    Array.isArray(v.images) ? v.images : []
+  );
+  variantImages.sort((a: any, b: any) => {
+    if (a.isPrimary && !b.isPrimary) return -1;
+    if (!a.isPrimary && b.isPrimary) return 1;
+    return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+  });
+
+  const erImageUrls = Array.from(
+    new Set(variantImages.map((img: any) => img.imageUrl).filter(Boolean))
+  ) as string[];
+  const legacyImages = Array.isArray(product.images) ? product.images.filter(Boolean) : [];
+  const finalImages = erImageUrls.length > 0 ? erImageUrls : legacyImages;
+  const primaryImage = erImageUrls[0] || product.imageUrl || finalImages[0] || null;
+
+  const erSizes = Array.from(
+    new Set(variants.map((v: any) => v.size).filter(Boolean))
+  ) as string[];
+  const legacySizes = Array.isArray(product.sizes) ? product.sizes.filter(Boolean) : [];
+  const finalSizes = legacySizes.length > 0 ? legacySizes : erSizes;
+
+  return {
+    ...product,
+    price: product.price ?? product.basePrice ?? variants[0]?.price ?? 0,
+    basePrice: product.basePrice ?? product.price,
+    gstRate: product.gstRate ?? ((product.price ?? 0) <= 1000 ? 5 : 12),
+    isActive: product.isActive ?? true,
+    category: product.categoryRel?.name || product.category,
+    imageUrl: primaryImage,
+    images: finalImages,
+    sizes: finalSizes,
+    variants,
+  };
+}
+
 // GET /api/products
 productsRouter.get("/", async (req: Request, res: Response) => {
   try {
@@ -43,12 +81,15 @@ productsRouter.get("/", async (req: Request, res: Response) => {
           },
         },
         categoryRel: true,
+        reviews: {
+          select: { id: true, rating: true },
+        },
       },
       orderBy: { createdAt: "desc" },
     });
 
     res.set("Cache-Control", "no-store, max-age=0, must-revalidate");
-    return res.json(products);
+    return res.json(products.map(enrichProductFromER));
   } catch (error) {
     console.error("Error fetching products:", error);
     return res.status(500).json({ error: "Failed to fetch products" });
@@ -86,12 +127,7 @@ productsRouter.get("/:id", async (req: Request, res: Response) => {
       return res.status(404).json({ error: "Product not found" });
     }
 
-    const enrichedProduct = {
-      ...product,
-      sizes: Array.isArray((product as any).sizes) ? (product as any).sizes : [],
-    };
-
-    return res.json(enrichedProduct);
+    return res.json(enrichProductFromER(product));
   } catch (error) {
     console.error("Error fetching product:", error);
     return res.status(500).json({ error: "Failed to fetch product" });
