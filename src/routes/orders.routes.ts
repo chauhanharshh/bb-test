@@ -441,6 +441,7 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
     // Send email notifications in background
     sendOrderNotificationEmail({
       orderId: order.id,
+      orderNo: order.orderNo,
       customerName: safeCustomerName,
       customerEmail: safeCustomerEmail,
       phone: safePhone,
@@ -565,6 +566,7 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
             const generatedInvoice = await createOrGetInvoiceForOrder(order.id);
             sendOrderApprovedEmailToCustomer({
               orderId: order.id,
+              orderNo: order.orderNo,
               invoiceNumber: generatedInvoice?.invoiceNumber,
               invoice: generatedInvoice,
               customerName: resolvedName,
@@ -582,6 +584,7 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
           } else {
             sendOrderRejectedEmailToCustomer({
               orderId: order.id,
+              orderNo: order.orderNo,
               customerName: resolvedName,
               customerEmail: resolvedEmail,
               phone: resolvedPhone,

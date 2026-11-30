@@ -15,6 +15,7 @@ import { keepAliveRouter } from "./keepAlive.routes.js";
 import { couponsRouter } from "./coupons.routes.js";
 import { reviewsRouter } from "./reviews.routes.js";
 import { wishlistRouter } from "./wishlist.routes.js";
+import { emailsRouter } from "./emails.routes.js";
 
 export const apiRouter = Router();
 
@@ -34,4 +35,5 @@ apiRouter.use("/keep-alive", keepAliveRouter);
 apiRouter.use("/coupons", couponsRouter);
 apiRouter.use("/reviews", reviewsRouter);
 apiRouter.use("/wishlist", wishlistRouter);
+apiRouter.use("/emails", emailsRouter);
 

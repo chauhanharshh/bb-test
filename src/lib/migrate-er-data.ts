@@ -1,4 +1,5 @@
 import prisma from "./prisma.js";
+import { ensureDefaultEmailTemplates } from "./email-templates.js";
 
 /**
  * Safely and idempotently backfills existing production data into the
@@ -309,6 +310,9 @@ export async function backfillERData(): Promise<{
       data: { adminId: primaryAdmin.id },
     });
     stats.invoicesUpdated = updatedInvoices.count;
+
+    // 7. Ensure 3 Default Email Templates exist in EmailTemplate table
+    await ensureDefaultEmailTemplates();
 
     console.log("✅ ER Data Backfill completed safely:", stats);
     return { success: true, stats };
