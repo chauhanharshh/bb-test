@@ -30,8 +30,36 @@ ordersRouter.get("/", requireAdminAuth, async (_req: Request, res: Response) => 
       orderBy: { createdAt: "desc" },
     });
 
+    // Secondary fallback map to match products by ID or Name
+    const prods = await prisma.product
+      .findMany({
+        select: { id: true, name: true, imageUrl: true, images: true },
+      })
+      .catch(() => []);
+    const productMap = new Map<string, any>();
+    for (const p of prods) {
+      productMap.set(`id_${p.id}`, p);
+      productMap.set(p.name.trim().toLowerCase(), p);
+    }
+
     const formatted = orders.map((order) => {
       const customer = parseCustomerInfo(order.customerName);
+      const items = (order.items || []).map((item) => {
+        const prod =
+          item.product ||
+          productMap.get(`id_${item.productId}`) ||
+          productMap.get(item.name?.trim().toLowerCase());
+        const imageUrl =
+          prod?.imageUrl || prod?.images?.[0] || null;
+
+        return {
+          ...item,
+          productId: item.productId || prod?.id,
+          imageUrl,
+          product: prod || item.product || null,
+        };
+      });
+
       return {
         ...order,
         customerName: customer.name,
@@ -40,6 +68,7 @@ ordersRouter.get("/", requireAdminAuth, async (_req: Request, res: Response) => 
         address: customer.address,
         paymentMethod: customer.paymentMethod,
         rawCustomerName: order.customerName,
+        items,
       };
     });
 
@@ -120,6 +149,13 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
       verifiedPriceMap.set(p.id, { price: offer.price, name: p.name, stock: p.stock });
     }
 
+    const validProductIds = new Set(dbProductsForPricing.map((p) => p.id));
+    let fallbackProductId: number = dbProductsForPricing[0]?.id ?? 1;
+    if (!dbProductsForPricing[0]) {
+      const firstProduct = await prisma.product.findFirst({ select: { id: true } });
+      if (firstProduct) fallbackProductId = firstProduct.id;
+    }
+
     // Check stock & sanitize cart items
     for (const item of cart) {
       const pid = parseInt(String(item.id), 10);
@@ -137,9 +173,14 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
       const safeQty = Math.max(1, Math.min(100, Math.floor(Number(item.quantity) || 1)));
       const safePrice = verified ? verified.price : Math.max(1, Number(item.price) || 1);
       const safeName = verified ? verified.name : sanitizeInput(item.name, 120) || "BabyBloom Item";
+      const finalProductId: number =
+        !Number.isNaN(pid) && validProductIds.has(pid)
+          ? pid
+          : fallbackProductId;
+
       return {
         ...item,
-        productId: pid,
+        productId: finalProductId,
         name: safeName,
         price: safePrice,
         quantity: safeQty,
@@ -178,7 +219,7 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
       });
 
       for (const item of sanitizedCart) {
-        if (!Number.isNaN(item.productId)) {
+        if (!Number.isNaN(item.productId) && validProductIds.has(item.productId)) {
           await tx.product.update({
             where: { id: item.productId },
             data: {
@@ -186,7 +227,7 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
                 decrement: item.quantity,
               },
             },
-          });
+          }).catch(() => {});
         }
       }
 
@@ -215,7 +256,11 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
       })),
     }).catch((err) => console.warn("Email sending error:", err));
 
-    return res.status(201).json(order);
+    return res.status(201).json({
+      success: true,
+      orderId: order.id,
+      ...order,
+    });
   } catch (error: any) {
     console.error("Error creating order:", error);
     return res.status(500).json({ error: error.message || "Failed to create order" });
