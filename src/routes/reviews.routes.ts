@@ -38,28 +38,80 @@ reviewsRouter.post("/", async (req: Request, res: Response) => {
     const rating = Math.min(5, Math.max(1, Math.round(Number(req.body?.rating) || 5)));
     const title = sanitizeString(req.body?.title, 120) || null;
     const comment = sanitizeMultiline(req.body?.comment, 1000) || null;
+    if (!comment) {
+      return res.status(400).json({ error: "Please write a review comment." });
+    }
     const name = sanitizeString(req.body?.name, 80) || "Verified Customer";
     const email = sanitizeEmail(req.body?.email, 100);
 
     let userId = req.body?.userId ? parseInt(String(req.body.userId), 10) : NaN;
-    if (isNaN(userId)) {
-      const customerRole = await prisma.role.upsert({
-        where: { roleName: "CUSTOMER" },
-        update: {},
-        create: { roleName: "CUSTOMER" },
-      });
-      const lookupEmail = email || `reviewer_${Date.now()}@babybloom.local`;
-      const user = await prisma.user.upsert({
-        where: { email: lookupEmail },
-        update: {},
-        create: {
-          name,
-          email: lookupEmail,
-          password: "GUEST_ACCOUNT_NO_PASSWORD",
-          roleId: customerRole.id,
+    if (!isNaN(userId)) {
+      const hasOrder = await prisma.order.findFirst({
+        where: {
+          userId,
+          status: "approved",
+          items: { some: { productId } },
         },
+        select: { id: true },
       });
-      userId = user.id;
+      if (!hasOrder) {
+        return res.status(403).json({
+          error: "You can only rate and review products from your confirmed orders.",
+        });
+      }
+    } else {
+      if (!email) {
+        return res.status(403).json({
+          error: "Please enter the email address used in your confirmed order to review this product.",
+        });
+      }
+
+      const matchingOrder = await prisma.order.findFirst({
+        where: {
+          status: "approved",
+          items: { some: { productId } },
+          OR: [
+            { user: { email: { equals: email, mode: "insensitive" } } },
+            { customerName: { contains: email, mode: "insensitive" } },
+          ],
+        },
+        select: { id: true, userId: true },
+      });
+
+      if (!matchingOrder) {
+        return res.status(403).json({
+          error: "You can only rate and review products from your confirmed orders.",
+        });
+      }
+
+      if (matchingOrder.userId) {
+        userId = matchingOrder.userId;
+      } else {
+        const customerRole = await prisma.role.upsert({
+          where: { roleName: "CUSTOMER" },
+          update: {},
+          create: { roleName: "CUSTOMER" },
+        });
+        const user = await prisma.user.upsert({
+          where: { email },
+          update: {},
+          create: {
+            name,
+            email,
+            password: "GUEST_ACCOUNT_NO_PASSWORD",
+            roleId: customerRole.id,
+          },
+        });
+        userId = user.id;
+      }
+    }
+
+    const existingReview = await prisma.review.findFirst({
+      where: { userId, productId },
+      select: { id: true },
+    });
+    if (existingReview) {
+      return res.status(409).json({ error: "You have already reviewed this product." });
     }
 
     const review = await prisma.review.create({
