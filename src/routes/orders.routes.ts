@@ -524,6 +524,10 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
       },
     });
 
+    let customerEmailSent = false;
+    let invoiceNumber = "";
+    let emailReason = "";
+
     if (trimmedStatus === "approved" || trimmedStatus === "rejected") {
       try {
         const parsedCustomer = parseCustomerInfo(order.customerName);
@@ -534,7 +538,10 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
         const resolvedAddress = parsedCustomer.address || userAddress || "";
         const resolvedTotal = order.totalAmount ?? order.total;
 
-        if (resolvedEmail && resolvedEmail.includes("@") && !resolvedEmail.endsWith("@babybloom.local")) {
+        if (!resolvedEmail || !resolvedEmail.includes("@") || resolvedEmail.endsWith("@babybloom.local")) {
+          emailReason = "No valid customer email address on this order.";
+          console.warn(`[Order #${order.id} ${trimmedStatus}] Email skipped: ${emailReason}`);
+        } else {
           const prods = await prisma.product
             .findMany({
               include: {
@@ -579,8 +586,17 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
           });
 
           if (trimmedStatus === "approved") {
-            const generatedInvoice = await createOrGetInvoiceForOrder(order.id);
-            sendOrderApprovedEmailToCustomer({
+            let generatedInvoice: any = null;
+            try {
+              generatedInvoice = await createOrGetInvoiceForOrder(order.id);
+              if (generatedInvoice?.invoiceNumber) {
+                invoiceNumber = generatedInvoice.invoiceNumber;
+              }
+            } catch (invErr) {
+              console.error(`[Order #${order.id}] Invoice generation failed (continuing email):`, invErr);
+            }
+
+            const emailRes = await sendOrderApprovedEmailToCustomer({
               orderId: order.id,
               orderNo: order.orderNo,
               invoiceNumber: generatedInvoice?.invoiceNumber,
@@ -596,9 +612,13 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
               couponDiscount: parsedCustomer.couponDiscount,
               items: emailItems,
               baseUrl,
-            }).catch((err) => console.error("[Backend Approval Email Error]:", err));
+            });
+            customerEmailSent = Boolean(emailRes?.success);
+            if (!customerEmailSent) {
+              emailReason = (emailRes as any)?.error?.message || "SMTP delivery failed";
+            }
           } else {
-            sendOrderRejectedEmailToCustomer({
+            const emailRes = await sendOrderRejectedEmailToCustomer({
               orderId: order.id,
               orderNo: order.orderNo,
               customerName: resolvedName,
@@ -612,15 +632,25 @@ ordersRouter.patch("/:id", requireAdminAuth, async (req: Request, res: Response)
               couponDiscount: parsedCustomer.couponDiscount,
               items: emailItems,
               baseUrl,
-            }).catch((err) => console.error("[Backend Rejection Email Error]:", err));
+            });
+            customerEmailSent = Boolean(emailRes?.success);
+            if (!customerEmailSent) {
+              emailReason = (emailRes as any)?.error?.message || "SMTP delivery failed";
+            }
           }
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error("[Backend Status Email Error]:", err);
+        emailReason = err?.message || "Unexpected error while sending email";
       }
     }
 
-    return res.json(order);
+    return res.json({
+      ...order,
+      customerEmailSent,
+      invoiceNumber,
+      ...(emailReason ? { emailReason } : {}),
+    });
   } catch (error) {
     console.error("Error updating order:", error);
     return res.status(500).json({ error: "Failed to update order" });

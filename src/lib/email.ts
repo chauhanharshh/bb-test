@@ -8,8 +8,11 @@ const transporter = nodemailer.createTransport({
   service: "gmail",
   auth: {
     user: config.smtp.user,
-    pass: config.smtp.pass,
+    pass: (config.smtp.pass || "").replace(/\s+/g, ""),
   },
+  connectionTimeout: 10000,
+  greetingTimeout: 10000,
+  socketTimeout: 15000,
 });
 
 async function logEmailToDb(data: {
@@ -46,37 +49,47 @@ async function deliverAndLogEmail(params: {
   text?: string;
 }) {
   const { orderId, template, to, fromName, subject, html, text } = params;
-  try {
-    const info = await transporter.sendMail({
-      from: `"${fromName}" <${config.smtp.user}>`,
-      to,
-      subject,
-      html,
-      ...(text ? { text } : {}),
-    });
+  let lastErr: any;
 
-    await logEmailToDb({
-      orderId,
-      template,
-      subject,
-      toEmail: to,
-      status: "SENT",
-    });
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const info = await transporter.sendMail({
+        from: `"${fromName}" <${config.smtp.user}>`,
+        to,
+        subject,
+        html,
+        ...(text ? { text } : {}),
+      });
 
-    console.log(`[Email Sent: ${template}] Delivered to ${to} for Order #${orderId}. MessageId: ${info.messageId}`);
-    return { success: true, messageId: info.messageId };
-  } catch (err: any) {
-    await logEmailToDb({
-      orderId,
-      template,
-      subject,
-      toEmail: to,
-      status: "FAILED",
-      errorMessage: err?.message || String(err),
-    });
-    console.error(`[Email Error: ${template}] Failed to send to ${to}:`, err);
-    return { success: false, error: err };
+      await logEmailToDb({
+        orderId,
+        template,
+        subject,
+        toEmail: to,
+        status: "SENT",
+      });
+
+      console.log(`[Email Sent: ${template}] Delivered to ${to} for Order #${orderId} (attempt ${attempt}). MessageId: ${info.messageId}`);
+      return { success: true, messageId: info.messageId };
+    } catch (err: any) {
+      lastErr = err;
+      console.warn(`[Email Attempt ${attempt} Failed: ${template}] To ${to}:`, err?.message || err);
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 800));
+      }
+    }
   }
+
+  await logEmailToDb({
+    orderId,
+    template,
+    subject,
+    toEmail: to,
+    status: "FAILED",
+    errorMessage: lastErr?.message || String(lastErr),
+  });
+  console.error(`[Email Error: ${template}] Failed to send to ${to}:`, lastErr);
+  return { success: false, error: lastErr };
 }
 
 export interface OrderItemEmailData {
