@@ -140,6 +140,17 @@ export const DEFAULT_EMAIL_TEMPLATES: DefaultEmailTemplateDef[] = [
           </div>
 
           <div style="padding: 20px 24px; text-align: center; background-color: #ffffff;">
+            <div style="margin-bottom: 16px; padding: 14px 16px; background-color: #fff1f5; border: 1px solid #fbcfe8; border-radius: 10px;">
+              <div style="font-size: 13px; font-weight: 800; color: #9d174d; margin-bottom: 4px;">
+                Loved your {{storeName}} outfits? Share your feedback!
+              </div>
+              <div style="font-size: 11.5px; color: #6b7280; margin-bottom: 10px;">
+                Rate and review the products from this order using your verified order link below.
+              </div>
+              <a href="{{reviewUrl}}" style="background-color: #ff2b75; color: #ffffff; text-decoration: none; padding: 11px 24px; border-radius: 8px; font-weight: 800; font-size: 13px; display: inline-block;">
+                ⭐ Rate &amp; Review Your Order
+              </a>
+            </div>
             <a href="{{whatsappUrl}}" style="background-color: #25D366; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: 800; font-size: 13px; display: inline-block; margin: 4px;">
               💬 Chat on WhatsApp with {{storeName}}
             </a>

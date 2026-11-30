@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import nodemailer from "nodemailer";
 import { config } from "../config.js";
 import prisma from "./prisma.js";
@@ -297,6 +298,14 @@ export async function sendOrderApprovedEmailToCustomer(payload: SendOrderApprove
     `Hi ${storeName}, I have a query regarding my approved Order ${orderNumber}.`
   )}`;
 
+  const reviewSecret = process.env.REVIEW_TOKEN_SECRET || "babybloom-order-review-secret-2026";
+  const reviewToken = crypto
+    .createHmac("sha256", reviewSecret)
+    .update(`babybloom-review-order-${orderId}`)
+    .digest("hex")
+    .slice(0, 32);
+  const reviewUrl = `${baseUrl.replace(/\/+$/, "")}/review-order?orderId=${orderId}&token=${reviewToken}`;
+
   const rendered = await renderEmailTemplate("CUSTOMER_APPROVED", {
     storeName,
     storePhone,
@@ -312,6 +321,7 @@ export async function sendOrderApprovedEmailToCustomer(payload: SendOrderApprove
     total,
     invoiceNumber: invDisplayNumber,
     whatsappUrl,
+    reviewUrl,
     shopUrl: `${baseUrl}/shop`,
   });
 
