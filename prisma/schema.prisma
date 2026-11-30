@@ -7,27 +7,180 @@ generator client {
   provider = "prisma-client-js"
 }
 
-model Product {
-  id          Int         @id @default(autoincrement())
-  name        String
-  description String?
-  price       Float
-  stock       Int         @default(0)
-  category    String      @default("Girls")
-  categories  String[]    @default([])
-  ageGroup    String      @default("0-1 Yrs")
-  ageGroups   String[]    @default([])
-  style       String      @default("Regular")
-  imageUrl    String?
-  images      String[]    @default([])
-  sizes       String[]    @default([])
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
-  orderItems  OrderItem[]
+// -------------------------------------------------------------
+// 1. ROLE & USER (From ER Diagram)
+// -------------------------------------------------------------
+
+model Role {
+  id        Int      @id @default(autoincrement())
+  roleName  String   @unique @default("CUSTOMER")
+  users     User[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
 }
+
+model User {
+  id            Int         @id @default(autoincrement())
+  name          String
+  email         String      @unique
+  password      String
+  phone         String?
+  roleId        Int?
+  role          Role?       @relation(fields: [roleId], references: [id])
+  addresses     Address[]
+  orders        Order[]
+  reviews       Review[]
+  wishlistItems Wishlist[]
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @default(now()) @updatedAt
+}
+
+model Address {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName  String
+  address   String
+  city      String
+  state     String
+  pincode   String
+  type      String   @default("HOME")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+// -------------------------------------------------------------
+// 2. ADMIN (From ER Diagram)
+// -------------------------------------------------------------
+
+model Admin {
+  id        Int       @id @default(autoincrement())
+  name      String
+  email     String    @unique
+  password  String?
+  products  Product[]
+  invoices  Invoice[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @default(now()) @updatedAt
+}
+
+// -------------------------------------------------------------
+// 3. CATEGORY & PRODUCT & VARIANTS & IMAGES (From ER Diagram)
+// -------------------------------------------------------------
+
+model Category {
+  id            Int           @id @default(autoincrement())
+  name          String        @unique
+  slug          String        @unique
+  description   String?
+  imageUrl      String?
+  products      Product[]
+  subcategories Subcategory[]
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+}
+
+model Subcategory {
+  id          Int      @id @default(autoincrement())
+  name        String
+  slug        String
+  categoryId  Int
+  category    Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([categoryId, name])
+}
+
+model Product {
+  id            Int              @id @default(autoincrement())
+  name          String
+  description   String?
+  // ER Diagram fields:
+  basePrice     Float?
+  gstRate       Float            @default(5)
+  isActive      Boolean          @default(true)
+  categoryId    Int?
+  categoryRel   Category?        @relation(fields: [categoryId], references: [id])
+  adminId       Int?
+  admin         Admin?           @relation(fields: [adminId], references: [id])
+
+  // Preserved existing fields for complete backward compatibility:
+  price         Float
+  stock         Int              @default(0)
+  category      String           @default("Girls")
+  categories    String[]         @default([])
+  ageGroup      String           @default("0-1 Yrs")
+  ageGroups     String[]         @default([])
+  style         String           @default("Regular")
+  imageUrl      String?
+  images        String[]         @default([])
+  sizes         String[]         @default([])
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  // Relations:
+  variants      ProductVariant[]
+  orderItems    OrderItem[]
+  reviews       Review[]
+  wishlistItems Wishlist[]
+}
+
+model ProductVariant {
+  id         Int            @id @default(autoincrement())
+  productId  Int
+  product    Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sku        String?
+  size       String
+  color      String?
+  price      Float
+  stock      Int            @default(0)
+  images     ProductImage[]
+  orderItems OrderItem[]
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @default(now()) @updatedAt
+}
+
+model ProductImage {
+  id        Int             @id @default(autoincrement())
+  variantId Int?
+  variant   ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  imageUrl  String
+  isPrimary Boolean         @default(false)
+  sortOrder Int             @default(0)
+  createdAt DateTime        @default(now())
+}
+
+// -------------------------------------------------------------
+// 4. COUPON (From ER Diagram)
+// -------------------------------------------------------------
+
+model Coupon {
+  id            Int       @id @default(autoincrement())
+  code          String    @unique
+  discountType  String    @default("PERCENTAGE")
+  discountValue Float     @default(10)
+  startDate     DateTime? @default(now())
+  endDate       DateTime?
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @default(now()) @updatedAt
+}
+
+// -------------------------------------------------------------
+// 5. ORDER & ORDER ITEM (From ER Diagram)
+// -------------------------------------------------------------
 
 model Order {
   id           Int         @id @default(autoincrement())
+  // ER Diagram fields:
+  orderNo      String?
+  orderDate    DateTime    @default(now())
+  totalAmount  Float?
+  userId       Int?
+  user         User?       @relation(fields: [userId], references: [id])
+
+  // Preserved existing fields:
   customerName String      @default("WhatsApp Customer")
   total        Float
   status       String      @default("pending")
@@ -36,16 +189,82 @@ model Order {
 }
 
 model OrderItem {
-  id        Int     @id @default(autoincrement())
+  id        Int             @id @default(autoincrement())
   orderId   Int
   productId Int
-  name      String
-  price     Float
+  variantId Int?
   quantity  Int
+  price     Float
+  subtotal  Float?
+
+  // Preserved existing fields:
+  name      String
   ageGroup  String
-  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  product   Product @relation(fields: [productId], references: [id])
+  order     Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product   Product         @relation(fields: [productId], references: [id])
+  variant   ProductVariant? @relation(fields: [variantId], references: [id])
 }
+
+// -------------------------------------------------------------
+// 6. REVIEW & WISHLIST (From ER Diagram)
+// -------------------------------------------------------------
+
+model Review {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId Int
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  rating    Int      @default(5)
+  comment   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model Wishlist {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId Int
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, productId])
+}
+
+// -------------------------------------------------------------
+// 7. INVOICE (From ER Diagram & Existing System)
+// -------------------------------------------------------------
+
+model Invoice {
+  id              Int      @id @default(autoincrement())
+  invoiceNumber   String   @unique
+  orderId         Int      @unique
+  adminId         Int?
+  admin           Admin?   @relation(fields: [adminId], references: [id])
+
+  customerName    String
+  customerEmail   String?  @default("")
+  customerPhone   String?  @default("")
+  customerAddress String?  @default("")
+  paymentMethod   String?  @default("COD")
+  storeName       String   @default("Baby Bloom")
+  storeGstNumber  String?  @default("")
+  storeAddress    String?  @default("")
+  storePhone      String?  @default("")
+  storeEmail      String?  @default("")
+  subtotal        Float    @default(0)
+  cgstAmount      Float    @default(0)
+  sgstAmount      Float    @default(0)
+  totalTax        Float    @default(0)
+  grandTotal      Float    @default(0)
+  itemsJson       String   @default("[]")
+  createdAt       DateTime @default(now())
+}
+
+// -------------------------------------------------------------
+// 8. STORE CONFIG & UTILITIES (Preserved from Existing System)
+// -------------------------------------------------------------
 
 model Banner {
   id        Int      @id @default(autoincrement())
@@ -72,29 +291,6 @@ model Offer {
   isActive        Boolean  @default(true)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
-}
-
-model Category {
-  id            Int           @id @default(autoincrement())
-  name          String        @unique
-  slug          String        @unique
-  description   String?
-  imageUrl      String?
-  subcategories Subcategory[]
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
-}
-
-model Subcategory {
-  id          Int      @id @default(autoincrement())
-  name        String
-  slug        String
-  categoryId  Int
-  category    Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  @@unique([categoryId, name])
 }
 
 model StoreProfile {
@@ -147,29 +343,6 @@ model LabelSize {
   updatedAt DateTime @updatedAt
 }
 
-model Invoice {
-  id              Int      @id @default(autoincrement())
-  invoiceNumber   String   @unique
-  orderId         Int      @unique
-  customerName    String
-  customerEmail   String?  @default("")
-  customerPhone   String?  @default("")
-  customerAddress String?  @default("")
-  paymentMethod   String?  @default("COD")
-  storeName       String   @default("Baby Bloom")
-  storeGstNumber  String?  @default("")
-  storeAddress    String?  @default("")
-  storePhone      String?  @default("")
-  storeEmail      String?  @default("")
-  subtotal        Float    @default(0)
-  cgstAmount      Float    @default(0)
-  sgstAmount      Float    @default(0)
-  totalTax        Float    @default(0)
-  grandTotal      Float    @default(0)
-  itemsJson       String   @default("[]")
-  createdAt       DateTime @default(now())
-}
-
 model HomeSection {
   id          Int      @id @default(autoincrement())
   title       String
@@ -196,5 +369,3 @@ model AdminCredential {
   passwordHash String
   updatedAt    DateTime @default(now()) @updatedAt
 }
-
-
