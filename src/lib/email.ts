@@ -1,5 +1,30 @@
 import nodemailer from "nodemailer";
 import { config } from "../config.js";
+import prisma from "./prisma.js";
+
+async function logEmailToDb(data: {
+  orderId?: number;
+  template: string;
+  subject: string;
+  toEmail: string;
+  status: "SENT" | "FAILED";
+  errorMessage?: string;
+}) {
+  try {
+    await prisma.emailLog.create({
+      data: {
+        orderId: data.orderId ?? null,
+        template: data.template,
+        subject: data.subject,
+        toEmail: data.toEmail,
+        status: data.status,
+        errorMessage: data.errorMessage ?? null,
+      },
+    });
+  } catch (err) {
+    console.warn("Could not write EmailLog:", (err as Error)?.message);
+  }
+}
 
 const transporter = nodemailer.createTransport({
   service: "gmail",
@@ -119,13 +144,34 @@ export async function sendOrderNotificationEmail(order: OrderEmailData) {
       </div>
     `;
 
+    const subject = `🚨 New Order #${order.orderId} from ${order.customerName || "Customer"} - ₹${order.total}`;
     // Send strictly to store owner ONLY
-    await transporter.sendMail({
-      from: `"BabyBloom Store" <${config.smtp.user}>`,
-      to: config.smtp.user,
-      subject: `🚨 New Order #${order.orderId} from ${order.customerName || "Customer"} - ₹${order.total}`,
-      html: emailHtml,
-    });
+    try {
+      await transporter.sendMail({
+        from: `"BabyBloom Store" <${config.smtp.user}>`,
+        to: config.smtp.user,
+        subject,
+        html: emailHtml,
+      });
+
+      await logEmailToDb({
+        orderId: order.orderId,
+        template: "OWNER_NEW_ORDER",
+        subject,
+        toEmail: config.smtp.user,
+        status: "SENT",
+      });
+    } catch (sendErr: any) {
+      await logEmailToDb({
+        orderId: order.orderId,
+        template: "OWNER_NEW_ORDER",
+        subject,
+        toEmail: config.smtp.user,
+        status: "FAILED",
+        errorMessage: sendErr?.message || String(sendErr),
+      });
+      throw sendErr;
+    }
 
     console.log(`[Store Owner Alert Sent] New order notification for #${order.orderId} sent to ${config.smtp.user}`);
     return { success: true };
@@ -312,17 +358,34 @@ export async function sendOrderApprovedEmailToCustomer(payload: SendOrderApprove
   </html>
   `;
 
+  const subject = `🎉 Order #${orderId} Approved | ${storeName}`;
   try {
     const info = await transporter.sendMail({
       from: `"${storeName}" <${config.smtp.user}>`,
       to: trimmedEmail,
-      subject: `🎉 Order #${orderId} Approved | ${storeName}`,
+      subject,
       html: emailHtml,
+    });
+
+    await logEmailToDb({
+      orderId,
+      template: "CUSTOMER_APPROVED",
+      subject,
+      toEmail: trimmedEmail,
+      status: "SENT",
     });
 
     console.log(`[Customer Approval Email Sent] Delivered to ${trimmedEmail} for Order #${orderId}. MessageId: ${info.messageId}`);
     return { success: true, messageId: info.messageId };
-  } catch (err) {
+  } catch (err: any) {
+    await logEmailToDb({
+      orderId,
+      template: "CUSTOMER_APPROVED",
+      subject,
+      toEmail: trimmedEmail,
+      status: "FAILED",
+      errorMessage: err?.message || String(err),
+    });
     console.error(`[Customer Approval Email Error] Failed to send approval email to ${trimmedEmail}:`, err);
     return { success: false, error: err };
   }
@@ -513,17 +576,34 @@ export async function sendOrderRejectedEmailToCustomer(payload: SendOrderRejecte
   </html>
   `;
 
+  const subject = `❌ Order #${orderId} Rejected | ${storeName}`;
   try {
     const info = await transporter.sendMail({
       from: `"${storeName}" <${config.smtp.user}>`,
       to: trimmedEmail,
-      subject: `❌ Order #${orderId} Rejected | ${storeName}`,
+      subject,
       html: emailHtml,
+    });
+
+    await logEmailToDb({
+      orderId,
+      template: "CUSTOMER_REJECTED",
+      subject,
+      toEmail: trimmedEmail,
+      status: "SENT",
     });
 
     console.log(`[Customer Rejection Email Sent] Delivered to ${trimmedEmail} for Order #${orderId}. MessageId: ${info.messageId}`);
     return { success: true, messageId: info.messageId };
-  } catch (err) {
+  } catch (err: any) {
+    await logEmailToDb({
+      orderId,
+      template: "CUSTOMER_REJECTED",
+      subject,
+      toEmail: trimmedEmail,
+      status: "FAILED",
+      errorMessage: err?.message || String(err),
+    });
     console.error(`[Customer Rejection Email Error] Failed to send rejection email to ${trimmedEmail}:`, err);
     return { success: false, error: err };
   }

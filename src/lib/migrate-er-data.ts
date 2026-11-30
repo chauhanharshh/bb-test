@@ -144,6 +144,7 @@ export async function backfillERData(): Promise<{
         for (let idx = 0; idx < uniqueImages.length; idx++) {
           await prisma.productImage.create({
             data: {
+              productId: prod.id,
               variantId: primaryVariant.id,
               imageUrl: uniqueImages[idx],
               isPrimary: idx === 0,
@@ -256,6 +257,12 @@ export async function backfillERData(): Promise<{
       }
       if (order.totalAmount === null || order.totalAmount === undefined) {
         orderUpdates.totalAmount = order.total;
+      }
+      if (order.subtotal === null || order.subtotal === undefined) {
+        orderUpdates.subtotal = parsed.subtotal ?? order.total;
+      }
+      if (!order.discountAmount && parsed.couponDiscount) {
+        orderUpdates.discountAmount = parsed.couponDiscount;
       }
       if (!order.userId && linkedUserId) {
         orderUpdates.userId = linkedUserId;
