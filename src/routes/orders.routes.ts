@@ -421,6 +421,11 @@ ordersRouter.post("/", async (req: Request, res: Response) => {
               },
             },
           }).catch(() => {});
+          await tx.$executeRawUnsafe(
+            `UPDATE "Product" SET "totalStock" = GREATEST(0, COALESCE(NULLIF("totalStock", 0), "stock" + $1) - $1) WHERE id = $2`,
+            item.quantity,
+            item.productId
+          ).catch(() => {});
         }
         if (item.variantId) {
           await tx.productVariant.update({
@@ -743,6 +748,66 @@ ordersRouter.post("/:id/resend-email", requireAdminAuth, async (req: Request, re
   } catch (error) {
     console.error("Error resending order email:", error);
     return res.status(500).json({ error: "Failed to resend order email" });
+  }
+});
+
+// GET /api/orders/:id/reviews - Fetch reviews submitted by this order's customer for items in this order (Admin only)
+ordersRouter.get("/:id/reviews", requireAdminAuth, async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (isNaN(id)) {
+      return res.status(400).json({ error: "Invalid order ID" });
+    }
+
+    const order = await prisma.order.findUnique({
+      where: { id },
+      include: {
+        user: { select: { id: true, name: true, email: true } },
+        items: { select: { productId: true, name: true } },
+      },
+    });
+
+    if (!order) {
+      return res.status(404).json({ error: "Order not found" });
+    }
+
+    const parsedCustomer = parseCustomerInfo(order.customerName);
+    const customerEmail = parsedCustomer.email || order.user?.email || "";
+    const productIds = Array.from(new Set(order.items.map((i) => i.productId)));
+
+    let reviewUserId = order.userId;
+    if (!reviewUserId && customerEmail) {
+      const user = await prisma.user.findUnique({
+        where: { email: customerEmail.toLowerCase() },
+        select: { id: true },
+      });
+      if (user) reviewUserId = user.id;
+    }
+
+    const reviews =
+      reviewUserId && productIds.length > 0
+        ? await prisma.review.findMany({
+            where: {
+              userId: reviewUserId,
+              productId: { in: productIds },
+            },
+            include: {
+              user: { select: { id: true, name: true, email: true } },
+              product: { select: { id: true, name: true, imageUrl: true, images: true } },
+            },
+            orderBy: { createdAt: "desc" },
+          })
+        : [];
+
+    return res.json({
+      orderId: order.id,
+      customerName: parsedCustomer.name || order.user?.name || "Customer",
+      customerEmail,
+      reviews,
+    });
+  } catch (error) {
+    console.error("Error fetching order reviews:", error);
+    return res.status(500).json({ error: "Failed to fetch order reviews" });
   }
 });
 

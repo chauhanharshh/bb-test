@@ -34,6 +34,7 @@ function enrichProductFromER(product: any) {
     price: product.price ?? product.basePrice ?? variants[0]?.price ?? 0,
     basePrice: product.basePrice ?? product.price,
     gstRate: product.gstRate ?? ((product.price ?? 0) <= 1000 ? 5 : 12),
+    totalStock: Math.max(product.totalStock ?? 0, product.stock ?? 0),
     isActive: product.isActive ?? true,
     category: product.categoryRel?.name || product.category,
     imageUrl: primaryImage,
@@ -47,9 +48,12 @@ function enrichProductFromER(product: any) {
 productsRouter.get("/", async (req: Request, res: Response) => {
   try {
     await ensureProductColumns();
-    const { category, search, minPrice, maxPrice, ageGroup } = req.query;
+    const { category, search, minPrice, maxPrice, ageGroup, includeInactive } = req.query;
 
     const where: any = {};
+    if (includeInactive !== "true") {
+      where.isActive = true;
+    }
 
     if (typeof category === "string" && category && category !== "All Categories") {
       where.OR = [
@@ -144,6 +148,8 @@ async function ensureProductColumns() {
       ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "basePrice" DOUBLE PRECISION;
       ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "gstRate" DOUBLE PRECISION NOT NULL DEFAULT 5;
       ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "isGstInclusive" BOOLEAN NOT NULL DEFAULT true;
+      ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "totalStock" INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "isActive" BOOLEAN NOT NULL DEFAULT true;
     `);
     productColumnsEnsured = true;
   } catch (err) {
@@ -270,11 +276,12 @@ productsRouter.post("/", requireAdminAuth, async (req: Request, res: Response) =
         basePrice: sanitized.basePrice,
         gstRate: sanitized.gstRate,
         isGstInclusive: sanitized.isGstInclusive,
-        isActive: true,
+        isActive: sanitized.isActive,
         categoryId,
         adminId,
         price: sanitized.price,
         stock: sanitized.stock,
+        totalStock: sanitized.totalStock,
         category: sanitized.category,
         categories: sanitized.categories,
         ageGroup: sanitized.ageGroup,
@@ -326,6 +333,7 @@ productsRouter.put("/:id", requireAdminAuth, async (req: Request, res: Response)
     if (req.body.gstRate !== undefined) updateData.gstRate = sanitized.gstRate;
     if (req.body.isGstInclusive !== undefined) updateData.isGstInclusive = sanitized.isGstInclusive;
     if (req.body.stock !== undefined) updateData.stock = sanitized.stock;
+    if (req.body.totalStock !== undefined) updateData.totalStock = sanitized.totalStock;
     if (req.body.style !== undefined) updateData.style = sanitized.style;
     if (req.body.sizes !== undefined) updateData.sizes = sanitized.sizes;
     if (req.body.isActive !== undefined) updateData.isActive = Boolean(req.body.isActive);

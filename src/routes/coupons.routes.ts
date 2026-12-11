@@ -100,6 +100,46 @@ couponsRouter.post("/", requireAdminAuth, async (req: Request, res: Response) =>
   }
 });
 
+// PUT /api/coupons/:id (Admin only)
+couponsRouter.put("/:id", requireAdminAuth, async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (isNaN(id)) return res.status(400).json({ error: "Invalid coupon ID" });
+
+    const data: Record<string, unknown> = {};
+    if (req.body?.code !== undefined) {
+      const code = sanitizeString(req.body.code, 30).trim().toUpperCase();
+      if (!code) return res.status(400).json({ error: "Coupon code is required" });
+      data.code = code;
+    }
+    if (req.body?.discountType !== undefined) {
+      data.discountType = req.body.discountType === "FLAT" ? "FLAT" : "PERCENTAGE";
+    }
+    if (req.body?.discountValue !== undefined) {
+      data.discountValue = Math.max(0, Number(req.body.discountValue) || 0);
+    }
+    if (req.body?.endDate !== undefined) {
+      data.endDate = req.body.endDate ? new Date(req.body.endDate) : null;
+    }
+    if (req.body?.isActive !== undefined) {
+      data.isActive = Boolean(req.body.isActive);
+    }
+
+    const coupon = await prisma.coupon.update({
+      where: { id },
+      data,
+    });
+
+    return res.json(coupon);
+  } catch (error: any) {
+    if (error?.code === "P2002") {
+      return res.status(409).json({ error: "Coupon code already exists" });
+    }
+    console.error("Error updating coupon:", error);
+    return res.status(500).json({ error: "Failed to update coupon" });
+  }
+});
+
 // DELETE /api/coupons/:id (Admin only)
 couponsRouter.delete("/:id", requireAdminAuth, async (req: Request, res: Response) => {
   try {

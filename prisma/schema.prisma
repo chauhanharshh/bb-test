@@ -172,6 +172,7 @@ model Product {
   // Preserved existing fields for complete backward compatibility:
   price             Float
   stock             Int                @default(0)
+  totalStock        Int                @default(0)
   category          String             @default("Girls")
   categories        String[]           @default([])
   ageGroup          String             @default("0-1 Yrs")

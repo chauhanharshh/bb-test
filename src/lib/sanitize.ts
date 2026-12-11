@@ -143,6 +143,14 @@ export function sanitizeProductInput(body: any) {
       ? sanitizeNumber(body.basePrice, { min: 0, max: 1000000, fallback: price })
       : Number((price / (1 + gstRate / 100)).toFixed(2));
   const stock = sanitizeNumber(body.stock, { min: 0, max: 100000, fallback: 0, integer: true });
+  const totalStock =
+    body.totalStock !== undefined && body.totalStock !== null && body.totalStock !== ""
+      ? Math.max(
+          stock,
+          sanitizeNumber(body.totalStock, { min: 0, max: 100000, fallback: stock, integer: true })
+        )
+      : stock;
+  const isActive = body.isActive !== undefined ? Boolean(body.isActive) : true;
   const style = sanitizeString(body.style, 50) || "Regular";
 
   let categories = sanitizeStringArray(body.categories, 20, 60);
@@ -181,6 +189,8 @@ export function sanitizeProductInput(body: any) {
     gstRate,
     isGstInclusive,
     stock,
+    totalStock,
+    isActive,
     category,
     categories,
     ageGroup,

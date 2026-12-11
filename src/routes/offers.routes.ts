@@ -65,6 +65,7 @@ offersRouter.put("/:id", requireAdminAuth, async (req: Request, res: Response) =
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) return res.status(400).json({ error: "Invalid offer ID" });
 
+    const existingOffer = await prisma.offer.findUnique({ where: { id } });
     const sanitized = sanitizeOfferInput(req.body);
 
     const data: Record<string, unknown> = {};
@@ -83,12 +84,23 @@ offersRouter.put("/:id", requireAdminAuth, async (req: Request, res: Response) =
       data,
     });
 
-    if (offer.couponCode) {
-      const code = offer.couponCode.trim().toUpperCase();
+    const oldCode = existingOffer?.couponCode?.trim().toUpperCase();
+    const newCode = offer.couponCode?.trim().toUpperCase();
+
+    if (oldCode && oldCode !== newCode) {
+      const otherWithOld = await prisma.offer.findFirst({
+        where: { id: { not: id }, isActive: true, couponCode: { equals: oldCode, mode: "insensitive" } },
+      });
+      if (!otherWithOld) {
+        await prisma.coupon.deleteMany({ where: { code: oldCode } }).catch(() => {});
+      }
+    }
+
+    if (newCode) {
       await prisma.coupon.upsert({
-        where: { code },
+        where: { code: newCode },
         update: { discountValue: offer.discountPercent, isActive: offer.isActive },
-        create: { code, discountType: "PERCENTAGE", discountValue: offer.discountPercent, isActive: offer.isActive },
+        create: { code: newCode, discountType: "PERCENTAGE", discountValue: offer.discountPercent, isActive: offer.isActive },
       }).catch(() => {});
     }
 
@@ -105,7 +117,19 @@ offersRouter.delete("/:id", requireAdminAuth, async (req: Request, res: Response
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) return res.status(400).json({ error: "Invalid offer ID" });
 
+    const existingOffer = await prisma.offer.findUnique({ where: { id } });
     await prisma.offer.delete({ where: { id } });
+
+    const oldCode = existingOffer?.couponCode?.trim().toUpperCase();
+    if (oldCode) {
+      const otherWithCode = await prisma.offer.findFirst({
+        where: { isActive: true, couponCode: { equals: oldCode, mode: "insensitive" } },
+      });
+      if (!otherWithCode) {
+        await prisma.coupon.deleteMany({ where: { code: oldCode } }).catch(() => {});
+      }
+    }
+
     return res.json({ success: true, message: "Offer deleted" });
   } catch (error) {
     console.error("Error deleting offer:", error);
