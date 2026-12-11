@@ -141,19 +141,26 @@ productsRouter.get("/:id", async (req: Request, res: Response) => {
 let productColumnsEnsured = false;
 async function ensureProductColumns() {
   if (productColumnsEnsured) return;
-  try {
-    await prisma.$executeRawUnsafe(`
-      ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "images" TEXT[] DEFAULT ARRAY[]::TEXT[];
-      ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "sizes" TEXT[] DEFAULT ARRAY[]::TEXT[];
-      ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "basePrice" DOUBLE PRECISION;
-      ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "gstRate" DOUBLE PRECISION NOT NULL DEFAULT 5;
-      ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "isGstInclusive" BOOLEAN NOT NULL DEFAULT true;
-      ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "totalStock" INTEGER NOT NULL DEFAULT 0;
-      ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "isActive" BOOLEAN NOT NULL DEFAULT true;
-    `);
+  const statements = [
+    `ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "images" TEXT[] DEFAULT ARRAY[]::TEXT[]`,
+    `ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "sizes" TEXT[] DEFAULT ARRAY[]::TEXT[]`,
+    `ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "basePrice" DOUBLE PRECISION`,
+    `ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "gstRate" DOUBLE PRECISION NOT NULL DEFAULT 5`,
+    `ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "isGstInclusive" BOOLEAN NOT NULL DEFAULT true`,
+    `ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "totalStock" INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "isActive" BOOLEAN NOT NULL DEFAULT true`,
+  ];
+  let allSucceeded = true;
+  for (const sql of statements) {
+    try {
+      await prisma.$executeRawUnsafe(sql);
+    } catch (err) {
+      allSucceeded = false;
+      console.warn("Could not ensure column on Product table:", sql, (err as Error)?.message);
+    }
+  }
+  if (allSucceeded) {
     productColumnsEnsured = true;
-  } catch (err) {
-    console.warn("Could not ensure images/sizes columns on Product table:", err);
   }
 }
 
